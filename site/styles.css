@@ -126,8 +126,26 @@ section { padding: clamp(64px, 10vw, 120px) 0; }
 .btn--small { padding: 9px 14px; font-size: .92rem; border-radius: 12px; box-shadow: 3px 3px 0 var(--shadow); }
 /* Second choice next to the main button: same shape, quieter colours */
 .btn--alt { color: var(--text); background: var(--surface); border-color: var(--line); }
-.btn__logo { width: 1.45em; height: 1.45em; fill: #7b4dd6; }
-.btn__icon { width: 1.3em; height: 1.3em; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+/* Download buttons: the border and the left end carry the store's colours, the logo sits on the left end */
+.btn--store {
+  --brand: var(--line);
+  padding: 0 24px 0 0; gap: 16px; min-height: 64px; overflow: hidden;
+  color: var(--text); border: 3px solid transparent;
+  background: linear-gradient(var(--surface), var(--surface)) padding-box, var(--brand) border-box;
+}
+.btn__cap { align-self: stretch; display: grid; place-items: center; width: 60px; background: var(--brand); }
+.btn__logo { width: 1.6em; height: 1.6em; fill: #fff; }
+.btn--play { --brand: linear-gradient(160deg, #00c3ff, #00d95f 38%, #ffce00 68%, #ff3a44); }
+.btn--play .btn__logo { box-sizing: content-box; width: 1.35em; height: 1.35em; padding: 8px 7px 8px 9px; border-radius: 12px; background: #fff; }
+.btn--obtainium { --brand: linear-gradient(#7b4dd6, #7b4dd6); }
+.btn--github { --brand: linear-gradient(#24292f, #24292f); }
+/* GitHub's near-black disappears on the dark page, so use its white version there */
+:root[data-theme="dark"] .btn--github { --brand: linear-gradient(#f0f6fc, #f0f6fc); }
+:root[data-theme="dark"] .btn--github .btn__logo { fill: #24292f; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .btn--github { --brand: linear-gradient(#f0f6fc, #f0f6fc); }
+  :root:not([data-theme]) .btn--github .btn__logo { fill: #24292f; }
+}
 
 /* ---------- Top bar ---------- */
 .topbar { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 86%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid color-mix(in srgb, var(--text) 10%, transparent); }
@@ -165,7 +183,7 @@ section { padding: clamp(64px, 10vw, 120px) 0; }
   position: relative; z-index: 5;
   animation: party 1.6s cubic-bezier(.3,1.4,.5,1) both, party-glow .5s linear 1.6s 6 alternate;
 }
-.btn--big.is-party .btn__icon { animation: party-arrow .45s ease-in-out 4; }
+.btn--big.is-party .btn__logo { animation: party-arrow .45s ease-in-out 4; }
 .btn--big.is-party, .btn--big.is-big { transform-origin: 20% 50%; }
 .btn--big.is-big { transform: scale(1.18); box-shadow: 6px 6px 0 var(--shadow); }
 @media (max-width: 520px) { .btn--big.is-big { transform: scale(1.08); } }
@@ -550,7 +568,7 @@ html.js .scene:not(.is-playing) *, html.js .scene:not(.is-playing) { animation-p
 /* ---------- Reduced motion ---------- */
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .btn--big.is-party, .btn--big.is-party .btn__icon, .hero__art.is-cheering .fox, .theme-toggle.is-spinning svg { animation: none !important; }
+  .btn--big.is-party, .btn--big.is-party .btn__logo, .hero__art.is-cheering .fox, .theme-toggle.is-spinning svg { animation: none !important; }
   .btn--big.is-party { box-shadow: 6px 6px 0 var(--shadow), 0 0 0 4px var(--tile-orange); }
   .confetti-bit { display: none; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
