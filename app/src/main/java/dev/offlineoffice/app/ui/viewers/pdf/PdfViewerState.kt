@@ -92,6 +92,9 @@ class PdfViewerState(
     var paddingPx = 0f
 
     var tool by mutableStateOf<PlaceTool?>(null)
+
+    /** OfficeKu: "Edit teks asli" hint banner (direct select-a-word mode), no Draw dialog. */
+    var editTextHint by mutableStateOf(false)
     var selectedMark by mutableStateOf<Long?>(null)
     var editing by mutableStateOf<FieldEdit?>(null)
     var choosing by mutableStateOf<FormField?>(null)
@@ -424,9 +427,11 @@ class PdfViewerState(
         selectAnnotation(null)
         selectJob?.cancel()
         selectJob = scope.launch {
-            val at = session.charIndexAt(page, x, y, SELECT_TOLERANCE_PT)
+            // Scale-aware tolerance: at small zoom a finger covers many PDF points,
+            // so a fixed point radius missed words that are visibly there.
+            val at = session.charIndexAt(page, x, y, PdfLayoutMath.selectTolerancePt(scale))
             if (at < 0) {
-                onMessage("No selectable text here")
+                onMessage("Tidak ada teks yang bisa dipilih di sini. Coba tekan lama tepat di kata-katanya, atau perbesar zoom sedikit.")
                 return@launch
             }
             val word = PdfText.wordAround(session.pageText(page), at)
@@ -441,7 +446,7 @@ class PdfViewerState(
         if (selection?.page != page) return
         selectJob?.cancel()
         selectJob = scope.launch {
-            val at = session.charIndexAt(page, x, y, DRAG_TOLERANCE_PT)
+            val at = session.charIndexAt(page, x, y, maxOf(DRAG_TOLERANCE_PT, PdfLayoutMath.selectTolerancePt(scale)))
             if (at < 0) return@launch
             val word = PdfText.wordAround(session.pageText(page), at)
             select(page, minOf(from.first, word.first), maxOf(from.last, word.last) + 1)
@@ -453,6 +458,7 @@ class PdfViewerState(
         val rects = session.textRects(page, start, end)
         val s = PdfTextSelection(page, start, end, rects, text.substring(start.coerceIn(0, text.length), end.coerceIn(0, text.length)))
         selection = s
+        editTextHint = false
         session.selectedText = s.text
     }
 

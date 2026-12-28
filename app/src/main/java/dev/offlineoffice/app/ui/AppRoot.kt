@@ -39,8 +39,8 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -133,8 +133,8 @@ fun AppRoot(
     var conflictTab by remember { mutableStateOf<TabEntity?>(null) }
     var saveAsNewTab by remember { mutableStateOf<TabEntity?>(null) }
     var wordCount by remember { mutableStateOf<WordCountRequest?>(null) }
-    // OfficeKu: "Edit teks asli" entry (page-count check + range choice) and the
-    // per-tab crash-retry count, so Reload can never loop forever.
+    // OfficeKu: advanced Draw backup entry (only from Alat PDF, never the main
+    // "Edit teks asli" button) and the per-tab crash-retry count, so Reload never loops.
     var pdfTextEditFor by remember { mutableStateOf<TabEntity?>(null) }
     val reloadAttempts = remember { mutableStateMapOf<String, Int>() }
 

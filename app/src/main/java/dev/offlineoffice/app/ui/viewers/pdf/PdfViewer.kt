@@ -159,7 +159,7 @@ fun PdfViewer(session: PdfSession, onEditPdfText: () -> Unit = {}) {
                 state = state,
                 onThumbnails = { state.commitEdit(); state.finishDrawing(); showThumbnails = true },
                 onSign = { state.commitEdit(); state.finishDrawing(); state.signatureTarget = null; showSignatures = true },
-                onEditText = { state.commitEdit(); state.finishDrawing(); onEditPdfText() },
+                onEditText = { state.commitEdit(); state.finishDrawing(); state.tool = null; state.drawTool = null; state.editTextHint = true },
                 onTools = { state.commitEdit(); state.finishDrawing(); showTools = true },
             )
         }
@@ -201,6 +201,15 @@ fun PdfViewer(session: PdfSession, onEditPdfText: () -> Unit = {}) {
                 }
             }
             // Floats over the pages so the layout (and the tap target) does not shift when it goes.
+            if (state.editTextHint && state.selection == null) {
+                Box(Modifier.align(Alignment.TopCenter).padding(8.dp)) {
+                    Notice(
+                        "Mode edit teks asli: tekan lama kata/blok yang mau diubah, lalu ketuk \"Ganti teks\". " +
+                            "Berapa pun halamannya, tanpa mesin Draw.",
+                        action = "Tutup",
+                    ) { state.editTextHint = false }
+                }
+            }
             state.tool?.let { tool ->
                 Box(Modifier.align(Alignment.TopCenter).padding(8.dp)) {
                     Notice(tool.hint, action = "Cancel") { state.tool = null }
@@ -250,7 +259,7 @@ fun PdfViewer(session: PdfSession, onEditPdfText: () -> Unit = {}) {
         )
     }
     if (showTools) {
-        PdfToolsDialog(session = session, onDismiss = { showTools = false }, onMessage = onMessage)
+        PdfToolsDialog(session = session, onDismiss = { showTools = false }, onMessage = onMessage, onAdvancedDraw = onEditPdfText)
     }
     state.noteDraft?.let { NoteDialog(onAdd = state::addNote, onDismiss = { state.noteDraft = null }) }
     state.pendingLink?.let { LinkDialog(it, onDismiss = { state.pendingLink = null }) }
@@ -374,8 +383,9 @@ private fun PdfToolbar(state: PdfViewerState, onThumbnails: () -> Unit, onSign: 
                 Spacer(Modifier.width(4.dp))
                 Text("Sign")
             }
-            // OfficeKu: edit the PDF's original text in LibreOffice Draw, distinct from
-            // Fill/Add text above, which only places new text over the page.
+            // OfficeKu: edit the PDF's original text directly (select a word, "Ganti teks"),
+            // distinct from Fill/Add text, which only places new text over the page.
+            // Draw is only an advanced backup inside Alat PDF, never this button.
             TextButton(onClick = onEditText) {
                 Icon(Icons.Outlined.EditNote, null, Modifier.size(20.dp))
                 Spacer(Modifier.width(4.dp))

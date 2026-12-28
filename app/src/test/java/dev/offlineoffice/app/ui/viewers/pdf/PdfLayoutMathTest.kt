@@ -64,6 +64,18 @@ class PdfLayoutMathTest {
         assertNull(PdfLayoutMath.detailRegion(0f, 0f, 0f, 100f, 1000, 2000))
     }
 
+    @Test fun selectToleranceKeepsFingerRadiusOnScreen() {
+        // 36 screen px of tolerance at every zoom: tolerancePt * scale stays 36 px
+        // until the caps, so small zoom no longer misses visible words.
+        assertEquals(40f, PdfLayoutMath.selectTolerancePt(0.5f), 1e-4f)
+        assertEquals(36f, PdfLayoutMath.selectTolerancePt(1f), 1e-4f)
+        assertEquals(18f, PdfLayoutMath.selectTolerancePt(2f), 1e-4f)
+        assertEquals(6f, PdfLayoutMath.selectTolerancePt(10f), 1e-4f) // floor, precise zoomed in
+        assertEquals(6f, PdfLayoutMath.selectTolerancePt(0f), 1e-4f)
+        // The old fixed 6pt was only ~3px at scale 0.5; now it is 20px on screen.
+        assertEquals(20f, PdfLayoutMath.selectTolerancePt(0.5f) * 0.5f, 1e-4f)
+    }
+
     @Test fun fitInsideCentresWithAspect() {
         assertEquals(PageRect(25f, 0f, 75f, 50f), PdfLayoutMath.fitInside(PageRect(0f, 0f, 100f, 50f), 1f))
         assertEquals(PageRect(0f, 15f, 100f, 35f), PdfLayoutMath.fitInside(PageRect(0f, 0f, 100f, 50f), 5f))

@@ -70,7 +70,17 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 
 /** A sharp re-render of part of a page at a given scale, positioned in page-box pixels. */
-private class Detail(val image: ImageBitmap, val left: Int, val top: Int, val scale: Float)
+private class Detail(
+    val image: ImageBitmap,
+    val left: Int,
+    val top: Int,
+    val scale: Float,
+    val pageWidthPx: Int,
+    val revision: Int,
+)
+
+/** A base render tagged with the width/revision it was rendered for. */
+private class BaseRender(val image: Bitmap, val widthPx: Int, val revision: Int)
 
 /**
  * One page: a bounded-resolution base render, a sharp "detail" render of the visible part
@@ -87,8 +97,13 @@ fun PdfPageItem(state: PdfViewerState, index: Int) {
     val revision by session.revision.collectAsState()
     val baseWidth = state.baseWidthPx(index)
 
-    val base by produceState<Bitmap?>(null, index, baseWidth, revision) {
+    // Tagged with its render width/revision: while a re-render for a new zoom/edit is
+    // still running, produceState keeps the previous bitmap. Drawing that stale bitmap
+    // stretched to the new page size under the sharp detail layer showed brief
+    // double/ghost text while scrolling and zooming, so stale renders are not drawn.
+    val base by produceState<BaseRender?>(null, index, baseWidth, revision) {
         value = runCatching { session.renderPage(index, baseWidth) }.getOrNull()
+            ?.let { BaseRender(it, baseWidth, revision) }
     }
     val fields by produceState(emptyList<FormField>(), index, revision) {
         if (session.formType != FormType.NONE) value = runCatching { session.fields(index) }.getOrDefault(emptyList())
@@ -108,7 +123,7 @@ fun PdfPageItem(state: PdfViewerState, index: Int) {
             val bmp = runCatching {
                 session.renderRegion(index, widthPx, heightPx, region[0], region[1], region[2] - region[0], region[3] - region[1])
             }.getOrNull() ?: return@collectLatest
-            detail = Detail(bmp.asImageBitmap(), region[0], region[1], scale)
+            detail = Detail(bmp.asImageBitmap(), region[0], region[1], scale, widthPx, revision)
         }
     }
 
@@ -164,10 +179,16 @@ fun PdfPageItem(state: PdfViewerState, index: Int) {
                 )
             }
             .drawWithContent {
-                base?.let {
-                    drawImage(it.asImageBitmap(), dstSize = IntSize(widthPx, heightPx), filterQuality = FilterQuality.Low)
+                base?.takeIf { it.widthPx == baseWidth && it.revision == revision }?.let {
+                    drawImage(it.image.asImageBitmap(), dstSize = IntSize(widthPx, heightPx), filterQuality = FilterQuality.Low)
                 }
-                detail?.takeIf { it.scale == scale }?.let {
+                // Only a detail render for exactly this zoom/revision, and never while a
+                // pinch gesture is visually scaling the viewport: a stale detail patch
+                // over the base render is the other half of the ghosting.
+                detail?.takeIf {
+                    it.scale == scale && it.pageWidthPx == widthPx && it.revision == revision &&
+                        state.gestureScale == 1f
+                }?.let {
                     drawImage(it.image, dstOffset = IntOffset(it.left, it.top), filterQuality = FilterQuality.None)
                 }
                 for (m in matches) {

@@ -15,6 +15,17 @@ object PdfLayoutMath {
     /** Converts a point in page-box pixels to display points. */
     fun viewToPage(x: Float, y: Float, scale: Float): Pair<Float, Float> = x / scale to y / scale
 
+    /**
+     * Long-press text-pick tolerance in PDF points for [scale] pixels per point.
+     * A finger covers a roughly fixed number of screen pixels, so at small zoom the
+     * same finger covers many more PDF points: keep the touch radius about constant
+     * on screen (36 px) instead of a fixed point radius that shrinks to a few pixels
+     * when zoomed out and misses visibly-present words. Capped so a tiny zoom does
+     * not reach across neighbouring lines, floored for precise picking zoomed in.
+     */
+    fun selectTolerancePt(scale: Float): Float =
+        if (scale <= 0f) 6f else (36f / scale).coerceIn(6f, 40f)
+
     /** Converts display points to page-box pixels. */
     fun pageToView(rect: PageRect, scale: Float): PageRect =
         PageRect(rect.left * scale, rect.top * scale, rect.right * scale, rect.bottom * scale)

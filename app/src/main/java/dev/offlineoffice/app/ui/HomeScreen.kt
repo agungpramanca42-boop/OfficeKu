@@ -68,10 +68,22 @@ fun HomeScreen(tabs: TabManager, onOpen: () -> Unit, onNew: () -> Unit, onSelect
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
-    // OfficeKu "Edit teks asli": pick a PDF, warn about layout shift, open it in Draw.
-    var pdfTextEditUri by remember { mutableStateOf<Uri?>(null) }
+    // OfficeKu "Edit teks asli": pick a PDF and open it straight in PDF mode for direct
+    // word editing (long-press a word, "Ganti teks"). No heavy-PDF/Draw dialog in this flow;
+    // Draw is only an advanced backup inside Alat PDF.
     val pdfTextEditPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) pdfTextEditUri = uri
+        if (uri != null) {
+            scope.launch {
+                runCatching { tabs.open(uri, OpenOrigin.PICKER, "application/pdf") }
+                    .onSuccess {
+                        onMessage(
+                            "Mode edit teks asli: tekan lama kata/blok yang mau diubah, " +
+                                "lalu ketuk \"Ganti teks\".",
+                        )
+                    }
+                    .onFailure { onMessage("Gagal membuka PDF: ${it.message}") }
+            }
+        }
     }
 
     val hasAnyFiles = open.isNotEmpty() || recents.isNotEmpty() || closed.isNotEmpty()
@@ -225,20 +237,7 @@ fun HomeScreen(tabs: TabManager, onOpen: () -> Unit, onNew: () -> Unit, onSelect
             item { LogoFooter(showIntro = open.isEmpty() && recents.isEmpty()) }
         }
     }
-    pdfTextEditUri?.let { uri ->
-        PdfTextEditEntryDialog(
-            tabs = tabs,
-            uri = uri,
-            onDismiss = { pdfTextEditUri = null },
-            onMessage = onMessage,
-            onOpenAnnotation = {
-                scope.launch {
-                    runCatching { tabs.open(uri, OpenOrigin.PICKER, "application/pdf") }
-                        .onFailure { onMessage("Gagal membuka mode anotasi: ${it.message}") }
-                }
-            },
-        )
-    }
+
 }
 
 private fun reportReopen(result: TabManager.Reopened, name: String, onMessage: (String) -> Unit) {

@@ -34,7 +34,7 @@ import kotlinx.coroutines.withContext
  * highlight already live in the toolbar.
  */
 @Composable
-fun PdfToolsDialog(session: PdfSession, onDismiss: () -> Unit, onMessage: (String) -> Unit) {
+fun PdfToolsDialog(session: PdfSession, onDismiss: () -> Unit, onMessage: (String) -> Unit, onAdvancedDraw: (() -> Unit)? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var watermark by remember { mutableStateOf("") }
@@ -133,6 +133,17 @@ fun PdfToolsDialog(session: PdfSession, onDismiss: () -> Unit, onMessage: (Strin
                     },
                     enabled = !busy,
                 ) { Text("Ambil semua teks (.txt)") }
+                if (onAdvancedDraw != null) {
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        "Lanjutan: edit layout bebas pakai mesin Draw. Ini cadangan saja, " +
+                            "mesinnya pernah berhenti di PDF padat. Untuk ganti kata, " +
+                            "tekan lama kata lalu \"Ganti teks\" jauh lebih ringan.",
+                    )
+                    TextButton(onClick = { onDismiss(); onAdvancedDraw() }, enabled = !busy) {
+                        Text("Coba Draw (lanjutan/cadangan)")
+                    }
+                }
             }
         },
         confirmButton = {},
@@ -154,10 +165,11 @@ fun ReplaceTextDialog(
         text = {
             Column {
                 Text(
-                    "Teks terpilih akan ditutup dan diganti tulisan baru, tanpa membuka mesin " +
-                        "Draw yang berat. Font-nya bisa sedikit beda dan teks lama masih ada " +
-                        "di dalam file (tertutup). Untuk edit teks asli penuh pakai " +
-                        "\"Edit teks asli\" per 1-3 halaman.",
+                    "Huruf teks terpilih dihapus sungguhan dari PDF dan diganti tulisan " +
+                        "baru di posisi dan ukuran aslinya, berapa pun halamannya, tanpa " +
+                        "mesin Draw. Simpan sebagai file baru di Download/OfficeKu supaya " +
+                        "file asli tidak berubah. Font bisa sedikit beda kalau huruf baru " +
+                        "tidak ada di font aslinya.",
                 )
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
