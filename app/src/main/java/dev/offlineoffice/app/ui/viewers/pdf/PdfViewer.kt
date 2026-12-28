@@ -89,6 +89,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.offlineoffice.app.session.PdfSession
 import dev.offlineoffice.app.ui.LocalFullScreen
+import dev.offlineoffice.app.ui.PdfTextEditWarningDialog
 import dev.offlineoffice.app.ui.openExternalLink
 import dev.offlineoffice.app.text.WordCounter
 import dev.offlineoffice.pdf.AnnotType
@@ -100,7 +101,7 @@ import kotlinx.coroutines.flow.combine
  * search, AcroForm filling, flat-form marks and signatures.
  */
 @Composable
-fun PdfViewer(session: PdfSession) {
+fun PdfViewer(session: PdfSession, onEditPdfText: () -> Unit = {}) {
     val locked by session.locked.collectAsState()
     if (locked) {
         PasswordPrompt(session)
@@ -125,6 +126,7 @@ fun PdfViewer(session: PdfSession) {
     state.actualScale = LocalDensity.current.density * 160f / 72f
     var showThumbnails by remember { mutableStateOf(false) }
     var showSignatures by remember { mutableStateOf(false) }
+    var showEditTextWarning by remember { mutableStateOf(false) }
 
     LaunchedEffect(listState) {
         snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
@@ -158,6 +160,7 @@ fun PdfViewer(session: PdfSession) {
                 state = state,
                 onThumbnails = { state.commitEdit(); state.finishDrawing(); showThumbnails = true },
                 onSign = { state.commitEdit(); state.finishDrawing(); state.signatureTarget = null; showSignatures = true },
+                onEditText = { state.commitEdit(); state.finishDrawing(); showEditTextWarning = true },
             )
         }
         if (session.formType == FormType.XFA_FULL) {
@@ -248,6 +251,12 @@ fun PdfViewer(session: PdfSession) {
     }
     state.noteDraft?.let { NoteDialog(onAdd = state::addNote, onDismiss = { state.noteDraft = null }) }
     state.pendingLink?.let { LinkDialog(it, onDismiss = { state.pendingLink = null }) }
+    if (showEditTextWarning) {
+        PdfTextEditWarningDialog(
+            onConfirm = { showEditTextWarning = false; onEditPdfText() },
+            onDismiss = { showEditTextWarning = false },
+        )
+    }
     if (showSignatures) {
         SignatureSheet(
             onDismiss = { showSignatures = false; state.signatureTarget = null },
@@ -280,7 +289,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.detectPi
 }
 
 @Composable
-private fun PdfToolbar(state: PdfViewerState, onThumbnails: () -> Unit, onSign: () -> Unit) {
+private fun PdfToolbar(state: PdfViewerState, onThumbnails: () -> Unit, onSign: () -> Unit, onEditText: () -> Unit) {
     var fillMenu by remember { mutableStateOf(false) }
     var zoomMenu by remember { mutableStateOf(false) }
     var annotateMenu by remember { mutableStateOf(false) }
@@ -367,6 +376,13 @@ private fun PdfToolbar(state: PdfViewerState, onThumbnails: () -> Unit, onSign: 
                 Icon(Icons.Outlined.Draw, null, Modifier.size(20.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("Sign")
+            }
+            // OfficeKu: edit the PDF's original text in LibreOffice Draw, distinct from
+            // Fill/Add text above, which only places new text over the page.
+            TextButton(onClick = onEditText) {
+                Icon(Icons.Outlined.EditNote, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Edit teks asli")
             }
         }
     }

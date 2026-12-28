@@ -4,6 +4,14 @@ package dev.offlineoffice.app.doc
 /** What engine opens a document. Detection prefers the file extension, then the MIME type. */
 enum class DocumentKind(val engine: Engine, val extensions: Set<String>, val mimeTypes: Set<String>) {
     PDF(Engine.PDF, setOf("pdf"), setOf("application/pdf", "application/x-pdf")),
+
+    /**
+     * OfficeKu: a PDF opened in the LibreOffice Draw engine so its original text can be
+     * edited (not just annotated). Never detected from a file: it is only entered through
+     * the explicit "Edit teks asli" action, hence no extensions or MIME types. Saving
+     * always produces a new copy; the original file is never overwritten.
+     */
+    PDF_TEXT_EDIT(Engine.OFFICE, emptySet(), emptySet()),
     WORD(
         Engine.OFFICE,
         setOf(

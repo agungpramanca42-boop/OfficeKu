@@ -46,7 +46,7 @@ fun AppTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> U
 
 val DocumentKind.icon: ImageVector
     get() = when (this) {
-        DocumentKind.PDF -> Icons.Outlined.PictureAsPdf
+        DocumentKind.PDF, DocumentKind.PDF_TEXT_EDIT -> Icons.Outlined.PictureAsPdf
         DocumentKind.WORD -> Icons.Outlined.Description
         DocumentKind.SPREADSHEET -> Icons.Outlined.TableChart
         DocumentKind.PRESENTATION -> Icons.Outlined.Slideshow

@@ -2,6 +2,7 @@
 package dev.offlineoffice.app.ui
 
 import android.app.Activity
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
@@ -151,9 +152,16 @@ fun AppRoot(
         tabs.activate(id)
     }
 
+    fun suggestedSaveName(tab: TabEntity): String =
+        if (tab.kind == DocumentKind.PDF_TEXT_EDIT) {
+            tab.displayName.substringBeforeLast('.') + "-edit-teks.pdf"
+        } else {
+            tab.displayName
+        }
+
     fun handleSave(tab: TabEntity, result: SaveResult) = when (result) {
         SaveResult.Saved -> onMessage("Saved ${tab.displayName}")
-        SaveResult.NeedsSaveAs -> onSaveAs(tab.id, tab.displayName)
+        SaveResult.NeedsSaveAs -> onSaveAs(tab.id, suggestedSaveName(tab))
         SaveResult.Conflict -> conflictTab = tab
         is SaveResult.Failed -> onMessage("Save failed: ${result.message}")
     }
@@ -161,8 +169,27 @@ fun AppRoot(
     fun saveAdvice(tab: TabEntity) = ((sessions[tab.id] as? SessionState.Ready)?.session as? SaveAdvice)
         ?.takeIf { it.prefersSaveAsNew }
 
-    fun save(tab: TabEntity) {
-        if (saveAdvice(tab) != null) saveAsNewTab = tab else scope.launch { handleSave(tab, tabs.save(tab.id)) }
+    fun save(tab: TabEntity, onSaved: () -> Unit = {}) {
+        if (tab.kind == DocumentKind.PDF_TEXT_EDIT) {
+            // "Edit teks asli" always saves a NEW copy to Download/OfficeKu; the original
+            // PDF is never overwritten.
+            scope.launch {
+                runCatching { tabs.savePdfTextEditCopy(tab.id) }
+                    .onSuccess { name ->
+                        onMessage("Tersimpan sebagai salinan baru di Download/OfficeKu: $name. File asli tidak berubah.")
+                        onSaved()
+                    }
+                    .onFailure { onMessage("Gagal menyimpan salinan baru: ${it.message}. Screenshot layar ini kalau terus gagal.") }
+            }
+        } else if (saveAdvice(tab) != null) {
+            saveAsNewTab = tab
+        } else {
+            scope.launch {
+                val result = tabs.save(tab.id)
+                handleSave(tab, result)
+                if (result == SaveResult.Saved) onSaved()
+            }
+        }
     }
 
     fun tools(tab: TabEntity) = (sessions[tab.id] as? SessionState.Ready)?.session as? DocumentTools
@@ -215,7 +242,7 @@ fun AppRoot(
                             hasActive = active != null,
                             onOpen = onOpen,
                             onNew = { showNewFile = true },
-                            onSaveAs = { active?.let { onSaveAs(it.id, it.displayName) } },
+                            onSaveAs = { active?.let { onSaveAs(it.id, suggestedSaveName(it)) } },
                             onClose = { active?.let(::requestClose) },
                             onWordCount = { active?.let { tab -> tools(tab)?.let { wordCount = WordCountRequest(tab.displayName, it) } } },
                             onShare = { asPdf -> active?.let { onShare(it.id, it.displayName, asPdf) } },
@@ -271,7 +298,17 @@ fun AppRoot(
                             AppTheme(dark = dark && !light) {
                                 Surface(color = MaterialTheme.colorScheme.background) {
                                     CompositionLocalProvider(LocalFullScreen provides fullScreen) {
-                                        DocumentHost(state.session, onSave = { if (active.dirty) save(active) }, onReload = { tabs.reload(active.id) })
+                                        DocumentHost(
+                                            state.session,
+                                            onSave = { if (active.dirty) save(active) },
+                                            onReload = { tabs.reload(active.id) },
+                                            onEditPdfText = {
+                                                scope.launch {
+                                                    runCatching { tabs.openPdfTextEdit(Uri.parse(active.uri)) }
+                                                        .onFailure { onMessage("Gagal membuka mode edit teks asli: ${it.message}") }
+                                                }
+                                            },
+                                        )
                                     }
                                 }
                             }
@@ -322,14 +359,7 @@ fun AppRoot(
             confirmButton = {
                 TextButton(onClick = {
                     confirmClose = null
-                    if (saveAdvice(tab) != null) {
-                        saveAsNewTab = tab
-                    } else {
-                        scope.launch {
-                            val result = tabs.save(tab.id)
-                            if (result == SaveResult.Saved) tabs.close(tab.id) else handleSave(tab, result)
-                        }
-                    }
+                    save(tab) { tabs.close(tab.id) }
                 }) { Text("Save") }
             },
             dismissButton = {

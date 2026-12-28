@@ -50,7 +50,9 @@ class OfficeSession(
     private var lastTotals: Count? = null
 
     override suspend fun load(file: File, viewState: String?) {
-        val ext = file.extension.ifEmpty { kind.extensions.first() }
+        // PDF_TEXT_EDIT has no extensions of its own; its working copy stays a .pdf so the
+        // Draw engine imports it as a drawing whose original text can be edited.
+        val ext = file.extension.ifEmpty { kind.extensions.firstOrNull() ?: "pdf" }
         working = File(workDir, "document.$ext")
         withContext(Dispatchers.IO) {
             workDir.deleteRecursively()
@@ -80,6 +82,13 @@ class OfficeSession(
     }
 
     override suspend fun writeTo(target: File) {
+        if (kind == DocumentKind.PDF_TEXT_EDIT) {
+            // A PDF opened in Draw is a drawing in the engine; writing it back must go
+            // through PDF export, never the engine's own save (which would not produce a
+            // PDF). Callers only ever write this to a new copy, never the original.
+            document.exportPdf(target)
+            return
+        }
         // The engine refuses to save an unmodified document; its file is then already current
         // (as loaded, or as of the engine's last save).
         if (document.modified.value) document.save()

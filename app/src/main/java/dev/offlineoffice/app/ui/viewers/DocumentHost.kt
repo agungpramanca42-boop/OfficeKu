@@ -11,10 +11,16 @@ import dev.offlineoffice.app.ui.viewers.pdf.PdfViewer
 
 /** Shows the viewer/editor for a loaded session. Keyed so each tab keeps its own UI state. */
 @Composable
-fun DocumentHost(session: DocumentSession, onSave: () -> Unit, onReload: () -> Unit) {
+fun DocumentHost(
+    session: DocumentSession,
+    onSave: () -> Unit,
+    onReload: () -> Unit,
+    /** OfficeKu: open this PDF in Draw ("Edit teks asli") instead of annotation mode. */
+    onEditPdfText: () -> Unit = {},
+) {
     key(session) {
         when (session) {
-            is PdfSession -> PdfViewer(session)
+            is PdfSession -> PdfViewer(session, onEditPdfText)
             is TextSession -> TextEditorView(session)
             is OfficeSession -> OfficeView(session, onSave, onReload)
         }

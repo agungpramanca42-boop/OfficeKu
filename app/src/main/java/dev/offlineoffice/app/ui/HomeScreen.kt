@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
@@ -51,6 +52,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.offlineoffice.app.R
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import dev.offlineoffice.app.tabs.OpenOrigin
 import dev.offlineoffice.app.tabs.TabManager
 import com.oryn.dokumenku.scan.TombolScanOfficeKu
@@ -65,6 +68,11 @@ fun HomeScreen(tabs: TabManager, onOpen: () -> Unit, onNew: () -> Unit, onSelect
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
+    // OfficeKu "Edit teks asli": pick a PDF, warn about layout shift, open it in Draw.
+    var pdfTextEditUri by remember { mutableStateOf<Uri?>(null) }
+    val pdfTextEditPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) pdfTextEditUri = uri
+    }
 
     val hasAnyFiles = open.isNotEmpty() || recents.isNotEmpty() || closed.isNotEmpty()
     val terms = remember(query) { query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() } }
@@ -110,6 +118,12 @@ fun HomeScreen(tabs: TabManager, onOpen: () -> Unit, onNew: () -> Unit, onSelect
                     },
                     onPesan = onMessage,
                 )
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.Center) {
+                OutlinedButton(onClick = { pdfTextEditPicker.launch(arrayOf("application/pdf")) }) {
+                    Icon(Icons.Outlined.PictureAsPdf, null)
+                    Text("  Edit teks asli PDF")
+                }
             }
         }
         if (hasAnyFiles) {
@@ -210,6 +224,18 @@ fun HomeScreen(tabs: TabManager, onOpen: () -> Unit, onNew: () -> Unit, onSelect
         if (query.isEmpty()) {
             item { LogoFooter(showIntro = open.isEmpty() && recents.isEmpty()) }
         }
+    }
+    pdfTextEditUri?.let { uri ->
+        PdfTextEditWarningDialog(
+            onConfirm = {
+                pdfTextEditUri = null
+                scope.launch {
+                    runCatching { tabs.openPdfTextEdit(uri) }
+                        .onFailure { onMessage("Gagal membuka mode edit teks asli: ${it.message}") }
+                }
+            },
+            onDismiss = { pdfTextEditUri = null },
+        )
     }
 }
 

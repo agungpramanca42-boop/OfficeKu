@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package dev.offlineoffice.app.tabs
 
+import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.Log
 import dev.offlineoffice.app.data.AppDatabase
 import dev.offlineoffice.app.data.GrantType
@@ -20,6 +23,9 @@ import dev.offlineoffice.app.session.TextSession
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -119,7 +125,9 @@ class TabManager(
 
     suspend fun open(uri: Uri, origin: OpenOrigin, mimeHint: String? = null): String? {
         val tabId = mutex.withLock {
-            _tabs.value.firstOrNull { it.uri == uri.toString() }?.let { return@withLock it.id }
+            // A PDF may also be open in "Edit teks asli" (Draw) mode; that is a different tab.
+            _tabs.value.firstOrNull { it.uri == uri.toString() && it.kind != DocumentKind.PDF_TEXT_EDIT }
+                ?.let { return@withLock it.id }
 
             val meta = files.meta(uri)
             val kind = DocumentKind.detect(meta.displayName, meta.mimeType ?: mimeHint)
@@ -155,6 +163,101 @@ class TabManager(
         return tabId
     }
 
+    /**
+     * OfficeKu "Edit teks asli": opens a PDF in the LibreOffice Draw engine so its original
+     * text can be edited, unlike the annotation (Fill/Add text) mode. The tab works on a
+     * private copy with [GrantType.PRIVATE_COPY], so the normal save path can never write
+     * back over the original; [savePdfTextEditCopy] always writes a new file to
+     * Download/OfficeKu. Layout may shift in Draw (fonts, spacing), which the UI warns about
+     * before calling this.
+     */
+    suspend fun openPdfTextEdit(uri: Uri): String? {
+        val tabId = mutex.withLock {
+            _tabs.value.firstOrNull { it.uri == uri.toString() && it.kind == DocumentKind.PDF_TEXT_EDIT }
+                ?.let { return@withLock it.id }
+            val meta = files.meta(uri)
+            require(meta.displayName.endsWith(".pdf", ignoreCase = true) || meta.mimeType == "application/pdf") {
+                "Edit teks asli hanya untuk file PDF: ${meta.displayName}"
+            }
+            val id = UUID.randomUUID().toString()
+            val working = files.copyToPrivate(uri, id, meta.displayName)
+            val now = System.currentTimeMillis()
+            val tab = TabEntity(
+                id = id, uri = uri.toString(), displayName = meta.displayName,
+                kind = DocumentKind.PDF_TEXT_EDIT, mimeType = "application/pdf",
+                grant = GrantType.PRIVATE_COPY, workingCopyPath = working.path,
+                position = (_tabs.value.maxOfOrNull { it.position } ?: -1) + 1,
+                openedAt = now, lastActiveAt = now,
+                sourceSize = meta.size, sourceModified = meta.lastModified,
+            )
+            db.tabs().upsert(tab)
+            _tabs.update { it + tab }
+            id
+        }
+        activate(tabId)
+        return tabId
+    }
+
+    /**
+     * Saves an "Edit teks asli" tab as a NEW PDF copy in Download/OfficeKu
+     * (`<nama>-edit-teks-<waktu>.pdf`) and returns that file name. The original file is
+     * never touched. Throws with a human-readable (Indonesian) message on failure.
+     */
+    suspend fun savePdfTextEditCopy(id: String): String = mutex.withLock {
+        val tab = _tabs.value.firstOrNull { it.id == id }
+            ?: throw IOException("Tab dokumen tidak ditemukan")
+        check(tab.kind == DocumentKind.PDF_TEXT_EDIT) { "Bukan tab edit teks asli" }
+        val session = (_sessions.value[id] as? SessionState.Ready)?.session
+            ?: throw IOException("Dokumen belum terbuka, tunggu sampai selesai dimuat")
+        val dir = File(recoveryRoot, id).apply { mkdirs() }
+        val temp = File(dir, "edit-teks.tmp.pdf")
+        try {
+            session.finishEdits()
+            session.writeTo(temp)
+            if (temp.length() == 0L) throw IOException("Hasil edit kosong, file tidak disimpan")
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+            val base = tab.displayName.substringBeforeLast('.').ifBlank { "dokumen" }
+            val name = "$base-edit-teks-$stamp.pdf"
+            withContext(Dispatchers.IO) { copyToOfficeKuDownloads(temp, name) }
+            session.markSaved()
+            File(recoveryRoot, id).deleteRecursively()
+            updateTab(currentTab(id).copy(dirty = false, recoveryPath = null, recoveryUpdatedAt = null))
+            name
+        } finally {
+            temp.delete()
+        }
+    }
+
+    /** Copies [source] into Download/OfficeKu through MediaStore (same pattern as scan results). */
+    private fun copyToOfficeKuDownloads(source: File, displayName: String) {
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
+            put(
+                MediaStore.MediaColumns.RELATIVE_PATH,
+                Environment.DIRECTORY_DOWNLOADS + "/OfficeKu",
+            )
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val destination = resolver.insert(collection, values)
+            ?: throw IOException("Gagal membuat file baru di folder Download/OfficeKu")
+        try {
+            val output = resolver.openOutputStream(destination)
+                ?: throw IOException("Gagal membuka file baru di folder Download/OfficeKu")
+            source.inputStream().use { input -> output.use { input.copyTo(it) } }
+            resolver.update(
+                destination,
+                ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+                null, null,
+            )
+        } catch (e: Exception) {
+            resolver.delete(destination, null, null)
+            throw IOException("Gagal menyimpan salinan baru ke Download/OfficeKu: ${e.message}", e)
+        }
+    }
+
     /** How [openRecent] opened a file. */
     enum class Reopened { ORIGINAL, COPY, UNAVAILABLE }
 
@@ -165,7 +268,8 @@ class TabManager(
      * with Save as, since the original can no longer be written.
      */
     suspend fun openRecent(uri: Uri, mimeType: String?): Reopened {
-        _tabs.value.firstOrNull { it.uri == uri.toString() }?.let { activate(it.id); return Reopened.ORIGINAL }
+        _tabs.value.firstOrNull { it.uri == uri.toString() && it.kind != DocumentKind.PDF_TEXT_EDIT }
+            ?.let { activate(it.id); return Reopened.ORIGINAL }
         if (files.hasPersistedGrant(uri)) {
             open(uri, OpenOrigin.PICKER, mimeType)
             return Reopened.ORIGINAL
@@ -317,6 +421,12 @@ class TabManager(
      */
     suspend fun reopen(closed: TabEntity): Reopened {
         val uri = Uri.parse(closed.uri)
+        // An "Edit teks asli" tab reopens in Draw mode again, not annotation mode.
+        if (closed.kind == DocumentKind.PDF_TEXT_EDIT && (files.hasPersistedGrant(uri) || canRead(uri))) {
+            db.tabs().delete(closed.id)
+            openPdfTextEdit(uri)
+            return Reopened.ORIGINAL
+        }
         if (!files.hasPersistedGrant(uri)) {
             val result = openRecent(uri, closed.mimeType)
             if (result != Reopened.UNAVAILABLE) db.tabs().delete(closed.id)
