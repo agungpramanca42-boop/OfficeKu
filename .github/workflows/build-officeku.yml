@@ -30,10 +30,8 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Siapkan Android SDK (runner GitHub)
-        if: inputs.runner == 'github'
-        uses: android-actions/setup-android@v3
-
+      # setup-android@v3 rusak dengan cmdline-tools 16 (paket tools hilang).
+      # Runner GitHub sudah punya Android SDK, langsung pakai sdkmanager-nya.
       - name: Pasang build-tools (runner GitHub)
         if: inputs.runner == 'github'
         run: |
