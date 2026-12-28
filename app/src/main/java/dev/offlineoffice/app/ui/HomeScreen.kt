@@ -75,10 +75,11 @@ fun HomeScreen(tabs: TabManager, onOpen: () -> Unit, onNew: () -> Unit, onSelect
         if (uri != null) {
             scope.launch {
                 runCatching { tabs.open(uri, OpenOrigin.PICKER, "application/pdf") }
-                    .onSuccess {
+                    .onSuccess { tabId ->
+                        tabs.markBlockEditMode(tabId)
                         onMessage(
-                            "Mode edit teks asli: tekan lama kata/blok yang mau diubah, " +
-                                "lalu ketuk \"Ganti teks\".",
+                            "Mode Edit: ketuk blok berkotak putus-putus yang mau diubah. " +
+                                "Huruf kapital bisa.",
                         )
                     }
                     .onFailure { onMessage("Gagal membuka PDF: ${it.message}") }

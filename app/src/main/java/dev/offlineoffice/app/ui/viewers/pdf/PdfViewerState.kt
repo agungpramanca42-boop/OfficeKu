@@ -17,7 +17,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
 import dev.offlineoffice.app.session.MarkGeometry
 import dev.offlineoffice.app.session.PdfMark
+import dev.offlineoffice.app.session.PdfDirectTextEdit
 import dev.offlineoffice.app.session.PdfSession
+import dev.offlineoffice.app.session.PdfTextBlock
+import dev.offlineoffice.app.session.PdfTextBlocks
 import dev.offlineoffice.pdf.AnnotType
 import dev.offlineoffice.pdf.FormField
 import dev.offlineoffice.pdf.Highlight
@@ -95,6 +98,34 @@ class PdfViewerState(
 
     /** OfficeKu: "Edit teks asli" hint banner (direct select-a-word mode), no Draw dialog. */
     var editTextHint by mutableStateOf(false)
+
+    // --- WPS-style block Edit mode (1.5.0) ---
+    /** Dashed boxes over every text block/line; tap selects the whole block. */
+    var editMode by mutableStateOf(false)
+        private set
+    var selectedBlock by mutableStateOf<PdfTextBlock?>(null)
+        private set
+    /** Inline editor open over the selected block (cursor/keyboard/Done). */
+    var blockEditing by mutableStateOf(false)
+    var blockText by mutableStateOf("")
+    var blockDx by mutableFloatStateOf(0f)
+    var blockDy by mutableFloatStateOf(0f)
+    var blockSizeFactor by mutableFloatStateOf(1f)
+    var blockBold by mutableStateOf<Boolean?>(null)
+    var blockItalic by mutableStateOf<Boolean?>(null)
+    var blockColor by mutableStateOf<Int?>(null)
+    /** Guide lines (page points) shown while dragging a block, when snapped. */
+    var blockGuideX by mutableStateOf<Float?>(null)
+        private set
+    var blockGuideY by mutableStateOf<Float?>(null)
+        private set
+
+    val blockDirty: Boolean
+        get() = selectedBlock?.let { block ->
+            PdfTextBlocks.prepare(blockText) != PdfTextBlocks.prepare(block.text) ||
+                blockDx != 0f || blockDy != 0f || blockSizeFactor != 1f ||
+                blockBold != null || blockItalic != null || blockColor != null
+        } ?: false
     var selectedMark by mutableStateOf<Long?>(null)
     var editing by mutableStateOf<FieldEdit?>(null)
     var choosing by mutableStateOf<FormField?>(null)
@@ -223,6 +254,7 @@ class PdfViewerState(
 
     /** A tap at (x, y) display points on [page], with that page's form [fields]. */
     fun tapPage(page: Int, x: Float, y: Float, fields: List<FormField>, highlights: List<Highlight> = emptyList()) {
+        if (editMode) return // block taps are handled by tapBlock
         if (drawTool != null || eyedropper != null) return
         commitEdit()
         choosing = null
@@ -494,6 +526,131 @@ class PdfViewerState(
                 )
             } else {
                 onMessage(direct.exceptionOrNull()?.message ?: "Gagal mengganti teks itu")
+            }
+        }
+    }
+
+    // --- WPS-style block Edit mode ---
+
+    fun enterEditMode() {
+        commitEdit()
+        finishDrawing()
+        tool = null
+        clearSelection()
+        selectAnnotation(null)
+        editTextHint = false
+        editMode = true
+    }
+
+    fun exitEditMode() {
+        editMode = false
+        clearBlock()
+    }
+
+    fun clearBlock() {
+        selectedBlock = null
+        blockEditing = false
+        blockText = ""
+        blockDx = 0f
+        blockDy = 0f
+        blockSizeFactor = 1f
+        blockBold = null
+        blockItalic = null
+        blockColor = null
+        blockGuideX = null
+        blockGuideY = null
+    }
+
+    /** Tap in Edit mode: selects the whole line/block under the finger. */
+    fun tapBlock(page: Int, x: Float, y: Float, blocks: List<PdfTextBlock>) {
+        if (blockEditing) return
+        val hit = PdfTextBlocks.blockAt(blocks, x, y, PdfLayoutMath.selectTolerancePt(scale))
+        if (hit == null) {
+            clearBlock()
+            return
+        }
+        if (hit == selectedBlock) return
+        clearBlock()
+        selectedBlock = hit
+        blockText = hit.text
+    }
+
+    /**
+     * Drags the selected block by (dxPt, dyPt) page points, snapping its left /
+     * centre / top to page margins, page centre and other blocks' lefts/tops.
+     * Guide lines show where it snapped. Position is page points only: zoom
+     * never changes where the block lands in the saved PDF.
+     */
+    fun dragBlock(dxPt: Float, dyPt: Float, blocks: List<PdfTextBlock>) {
+        val block = selectedBlock ?: return
+        val size = session.pageSizes.getOrNull(block.page) ?: return
+        var left = block.rect.left + blockDx + dxPt
+        var top = block.rect.top + blockDy + dyPt
+        val guidesX = mutableListOf(36f, size.width / 2f, size.width - 36f)
+        val guidesY = mutableListOf(36f, size.height - 36f)
+        for (other in blocks) {
+            if (other == block) continue
+            guidesX += other.rect.left
+            guidesY += other.rect.top
+        }
+        val (snappedLeft, guideX) = PdfTextBlocks.snap(left, guidesX)
+        left = snappedLeft
+        val (snappedTop, guideY) = PdfTextBlocks.snap(top, guidesY)
+        top = snappedTop
+        left = left.coerceIn(0f, (size.width - block.rect.width).coerceAtLeast(0f))
+        top = top.coerceIn(0f, (size.height - block.rect.height).coerceAtLeast(0f))
+        blockDx = left - block.rect.left
+        blockDy = top - block.rect.top
+        blockGuideX = guideX
+        blockGuideY = guideY
+    }
+
+    fun endBlockDrag() {
+        blockGuideX = null
+        blockGuideY = null
+    }
+
+    fun stepBlockSize(up: Boolean) {
+        blockSizeFactor = (blockSizeFactor * if (up) 1.1f else 1f / 1.1f).coerceIn(0.5f, 2.5f)
+    }
+
+    /**
+     * Applies the block draft (Edit text / Delete / Format / size / move) through
+     * the direct glyph-removal engine and saves nothing yet: the document in the
+     * tab changes, saving defaults to a new file in Download/OfficeKu, and the
+     * original file is never touched. Capitals are written exactly as typed.
+     */
+    fun commitBlock(delete: Boolean = false) {
+        val block = selectedBlock ?: return
+        val newText = if (delete) "" else PdfTextBlocks.prepare(blockText)
+        if (!delete && newText.isBlank()) {
+            onMessage("Teksnya kosong. Pakai Hapus kalau bloknya mau dibuang.")
+            return
+        }
+        val options = PdfDirectTextEdit.EditOptions(
+            dx = blockDx,
+            dy = blockDy,
+            sizeFactor = blockSizeFactor,
+            bold = blockBold,
+            italic = blockItalic,
+            colorArgb = blockColor,
+        )
+        blockEditing = false
+        scope.launch {
+            val result = runCatching {
+                session.replaceTextDirect(block.page, block.rects, block.text, newText, options)
+            }
+            if (result.isSuccess) {
+                clearBlock()
+                onMessage(
+                    if (delete) {
+                        "Blok teks dihapus. Simpan sebagai file baru supaya file asli tidak berubah."
+                    } else {
+                        "Blok teks diganti di tempatnya. Simpan sebagai file baru supaya file asli tidak berubah."
+                    },
+                )
+            } else {
+                onMessage(result.exceptionOrNull()?.message ?: "Gagal mengubah blok teks itu")
             }
         }
     }

@@ -76,6 +76,20 @@ object PdfEditMetrics {
  */
 object PdfDirectTextEdit {
 
+    /** WPS-style block edit options on top of plain replace (1.5.0). */
+    data class EditOptions(
+        /** Move the replacement by this many page points (dx right, dy down). */
+        val dx: Float = 0f,
+        val dy: Float = 0f,
+        /** Font size multiplier vs the original (A-/A+ in the block menu). */
+        val sizeFactor: Float = 1f,
+        /** Null keeps the original weight/style; set values force a Helvetica variant. */
+        val bold: Boolean? = null,
+        val italic: Boolean? = null,
+        /** Replacement fill colour as ARGB, or null to keep the original colour. */
+        val colorArgb: Int? = null,
+    )
+
     class Result(
         val removedChars: Int,
         val removedOps: Int,
@@ -116,8 +130,10 @@ object PdfDirectTextEdit {
         rects: List<PageRect>,
         oldText: String,
         newText: String,
+        options: EditOptions = EditOptions(),
     ): Result {
-        if (rects.isEmpty() || newText.isBlank()) throw IOException("Teks pengganti kosong.")
+        // Empty newText is the block menu's Delete: glyphs removed, nothing drawn.
+        if (rects.isEmpty()) throw IOException("Tidak ada blok teks yang dipilih.")
         PDDocument.load(input).use { doc ->
             if (doc.isEncrypted) {
                 throw IOException(
@@ -204,33 +220,62 @@ object PdfDirectTextEdit {
                 }
             }
 
-            // 3) Draw the replacement where the original stood.
-            var drawFont: PDFont? = state.matchedFont
+            // 3) Draw the replacement where the original stood (skipped for Delete).
+            // Letter case is written exactly as typed: capitals stay capitals, even
+            // when the subset font cannot encode them and Helvetica takes over.
+            val lines = newText.split("\n").map { it.trimEnd() }
+                .dropWhile { it.isBlank() }.dropLastWhile { it.isBlank() }
             var usedOriginal = true
-            try {
-                if (drawFont == null) throw IOException("no font")
-                drawFont.encode(newText.trim())
-            } catch (e: Exception) {
-                val name = state.matchedFont?.name.orEmpty()
-                drawFont = when {
-                    name.contains("Bold") && (name.contains("Italic") || name.contains("Oblique")) ->
-                        PDType1Font.HELVETICA_BOLD_OBLIQUE
-                    name.contains("Bold") -> PDType1Font.HELVETICA_BOLD
-                    name.contains("Italic") || name.contains("Oblique") -> PDType1Font.HELVETICA_OBLIQUE
-                    else -> PDType1Font.HELVETICA
+            val fontSize = (if (state.matchedSize > 0f) state.matchedSize
+                else PdfEditMetrics.fontSizePt(rects.first())) *
+                options.sizeFactor.coerceIn(0.5f, 2.5f)
+            if (lines.isNotEmpty()) {
+                val originalName = state.matchedFont?.name.orEmpty()
+                val wantBold = options.bold ?: originalName.contains("Bold")
+                val wantItalic = options.italic ?:
+                    (originalName.contains("Italic") || originalName.contains("Oblique"))
+                var drawFont: PDFont? = state.matchedFont
+                // A forced weight/style change cannot reuse the subset font.
+                if (options.bold != null || options.italic != null) drawFont = null
+                try {
+                    if (drawFont == null) throw IOException("no font")
+                    drawFont.encode(lines.joinToString(""))
+                } catch (e: Exception) {
+                    drawFont = when {
+                        wantBold && wantItalic -> PDType1Font.HELVETICA_BOLD_OBLIQUE
+                        wantBold -> PDType1Font.HELVETICA_BOLD
+                        wantItalic -> PDType1Font.HELVETICA_OBLIQUE
+                        else -> PDType1Font.HELVETICA
+                    }
+                    usedOriginal = false
                 }
-                usedOriginal = false
-            }
-            val fontSize = if (state.matchedSize > 0f) state.matchedSize
-                else PdfEditMetrics.fontSizePt(rects.first())
-            PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
-                cs.setNonStrokingColor(state.matchedFill[0], state.matchedFill[1], state.matchedFill[2])
-                cs.beginText()
-                cs.setFont(drawFont, fontSize)
-                cs.setHorizontalScaling(state.matchedHoriz)
-                cs.newLineAtOffset(drawX, drawBaseline)
-                cs.showText(newText.trim())
-                cs.endText()
+                val fill = options.colorArgb?.let { argb ->
+                    floatArrayOf(
+                        ((argb shr 16) and 0xFF) / 255f,
+                        ((argb shr 8) and 0xFF) / 255f,
+                        (argb and 0xFF) / 255f,
+                    )
+                } ?: state.matchedFill
+                // Line spacing from the selected line boxes when multi-line.
+                val lineStep = if (rects.size > 1) {
+                    (rects[1].top - rects[0].top).takeIf { it > fontSize * 0.5f }
+                        ?: fontSize * 1.2f
+                } else {
+                    fontSize * 1.2f
+                }
+                PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+                    cs.setNonStrokingColor(fill[0], fill[1], fill[2])
+                    cs.beginText()
+                    cs.setFont(drawFont, fontSize)
+                    cs.setHorizontalScaling(state.matchedHoriz)
+                    // dy is display-down, PDF user space is bottom-up: subtract.
+                    cs.newLineAtOffset(drawX + options.dx, drawBaseline - options.dy)
+                    lines.forEachIndexed { i, line ->
+                        if (i > 0) cs.newLineAtOffset(0f, -lineStep)
+                        if (line.isNotEmpty()) cs.showText(line)
+                    }
+                    cs.endText()
+                }
             }
 
             // Tagged structure would point at removed marked content; drop it in the copy.
@@ -426,7 +471,7 @@ object PdfDirectTextEdit {
                     }
                 }
                 if (!drop) {
-                    out.addAll(operands)
+                    out += operands
                     out += tok
                 }
                 operands.clear()

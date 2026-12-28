@@ -135,6 +135,12 @@ fun PdfViewer(session: PdfSession, onEditPdfText: () -> Unit = {}) {
             }
     }
     LaunchedEffect(session) { session.findRequests.collect { state.searchOpen = true } }
+    LaunchedEffect(state) {
+        if (session.startInBlockEditMode) {
+            session.startInBlockEditMode = false
+            state.enterEditMode()
+        }
+    }
     // The pens are shared by every document and kept between sessions.
     LaunchedEffect(state) {
         PenStore.load(context)
@@ -159,7 +165,10 @@ fun PdfViewer(session: PdfSession, onEditPdfText: () -> Unit = {}) {
                 state = state,
                 onThumbnails = { state.commitEdit(); state.finishDrawing(); showThumbnails = true },
                 onSign = { state.commitEdit(); state.finishDrawing(); state.signatureTarget = null; showSignatures = true },
-                onEditText = { state.commitEdit(); state.finishDrawing(); state.tool = null; state.drawTool = null; state.editTextHint = true },
+                onEditText = {
+                    state.commitEdit(); state.finishDrawing(); state.tool = null; state.drawTool = null
+                    if (state.editMode) state.exitEditMode() else state.enterEditMode()
+                },
                 onTools = { state.commitEdit(); state.finishDrawing(); showTools = true },
             )
         }
@@ -201,13 +210,18 @@ fun PdfViewer(session: PdfSession, onEditPdfText: () -> Unit = {}) {
                 }
             }
             // Floats over the pages so the layout (and the tap target) does not shift when it goes.
-            if (state.editTextHint && state.selection == null) {
+            if (state.editMode && state.selectedBlock == null) {
                 Box(Modifier.align(Alignment.TopCenter).padding(8.dp)) {
                     Notice(
-                        "Mode edit teks asli: tekan lama kata/blok yang mau diubah, lalu ketuk \"Ganti teks\". " +
-                            "Berapa pun halamannya, tanpa mesin Draw.",
-                        action = "Tutup",
-                    ) { state.editTextHint = false }
+                        "Mode Edit: ketuk blok berkotak putus-putus untuk memilih satu baris/blok. " +
+                            "Tahan lalu seret blok untuk memindahkannya. Huruf kapital bisa, berapa pun halamannya.",
+                        action = "Selesai",
+                    ) { state.exitEditMode() }
+                }
+            }
+            if (state.editMode) {
+                state.selectedBlock?.let {
+                    Box(Modifier.align(Alignment.TopCenter).padding(8.dp)) { BlockBar(state) }
                 }
             }
             state.tool?.let { tool ->
@@ -435,6 +449,55 @@ private fun SearchBar(state: PdfViewerState) {
             IconButton(onClick = { state.stepMatch(-1) }, enabled = total > 0) { Icon(Icons.Outlined.KeyboardArrowUp, "Previous match") }
             IconButton(onClick = { state.stepMatch(1) }, enabled = total > 0) { Icon(Icons.Outlined.KeyboardArrowDown, "Next match") }
             TextButton(onClick = state::runSearch) { Text("Find") }
+        }
+    }
+}
+
+/**
+ * WPS-style block menu: Edit / Hapus / Format / font size down-up, then Terapkan.
+ * Changes preview on the page first; Terapkan (or Done in the inline editor)
+ * writes them through the direct glyph-removal engine into a new-file save.
+ */
+@Composable
+private fun BlockBar(state: PdfViewerState) {
+    var formatMenu by remember { mutableStateOf(false) }
+    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.secondaryContainer, shadowElevation = 4.dp) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (state.blockEditing) {
+                TextButton(onClick = { state.commitBlock() }) { Text("Done") }
+                TextButton(onClick = { state.blockEditing = false }) { Text("Batal edit") }
+            } else {
+                TextButton(onClick = { state.blockEditing = true }) { Text("Edit") }
+                TextButton(onClick = { state.commitBlock(delete = true) }) { Text("Hapus") }
+                Box {
+                    TextButton(onClick = { formatMenu = true }) { Text("Format") }
+                    DropdownMenu(expanded = formatMenu, onDismissRequest = { formatMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text((if (state.blockBold == true) "✓ " else "") + "Tebal") },
+                            onClick = { state.blockBold = if (state.blockBold == true) false else true },
+                        )
+                        DropdownMenuItem(
+                            text = { Text((if (state.blockItalic == true) "✓ " else "") + "Miring") },
+                            onClick = { state.blockItalic = if (state.blockItalic == true) false else true },
+                        )
+                        listOf("Hitam" to 0xFF000000.toInt(), "Merah" to 0xFFE53935.toInt(), "Biru" to 0xFF1E88E5.toInt())
+                            .forEach { (label, argb) ->
+                                DropdownMenuItem(
+                                    text = { Text((if (state.blockColor == argb) "✓ " else "") + "Warna $label") },
+                                    onClick = { state.blockColor = argb; formatMenu = false },
+                                )
+                            }
+                    }
+                }
+                TextButton(onClick = { state.stepBlockSize(up = false) }) { Text("A−") }
+                Text(
+                    "${(state.blockSizeFactor * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                TextButton(onClick = { state.stepBlockSize(up = true) }) { Text("A+") }
+                TextButton(onClick = { state.commitBlock() }, enabled = state.blockDirty) { Text("Terapkan") }
+                TextButton(onClick = { state.clearBlock() }) { Text("Batal") }
+            }
         }
     }
 }

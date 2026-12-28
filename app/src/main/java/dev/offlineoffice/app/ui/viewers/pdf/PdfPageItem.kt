@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
@@ -55,6 +56,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Constraints
@@ -63,6 +65,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.offlineoffice.pdf.FormField
 import dev.offlineoffice.pdf.FormType
+import dev.offlineoffice.app.session.PdfTextBlock
 import dev.offlineoffice.pdf.Highlight
 import kotlin.math.roundToInt
 import kotlinx.coroutines.FlowPreview
@@ -111,6 +114,14 @@ fun PdfPageItem(state: PdfViewerState, index: Int) {
     val highlights by produceState(emptyList<Highlight>(), index, revision) {
         value = runCatching { session.highlights(index) }.getOrDefault(emptyList())
     }
+    // WPS-style Edit mode: dashed boxes over every text block/line on this page.
+    val blocks by produceState(emptyList<PdfTextBlock>(), index, revision, state.editMode) {
+        value = if (state.editMode) {
+            runCatching { session.textBlocks(index) }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+    }
 
     // Visible part of this page in page-box pixels, tracked for the detail render.
     var visible by remember { mutableStateOf<IntArray?>(null) }
@@ -128,7 +139,11 @@ fun PdfPageItem(state: PdfViewerState, index: Int) {
     }
 
     val tap by rememberUpdatedState { offset: Offset ->
-        state.tapPage(index, offset.x / scale, offset.y / scale, fields, highlights)
+        if (state.editMode) {
+            state.tapBlock(index, offset.x / scale, offset.y / scale, blocks)
+        } else {
+            state.tapPage(index, offset.x / scale, offset.y / scale, fields, highlights)
+        }
     }
     val marks by session.marks.collectAsState()
     val matches = state.searchMatches.filter { it.page == index }
@@ -169,13 +184,26 @@ fun PdfPageItem(state: PdfViewerState, index: Int) {
             )
             .pointerInput(index) { detectTapGestures(onTap = { tap(it) }) }
             // Long press selects a word; dragging on extends the selection.
-            .pointerInput(index, scale) {
+            // In Edit mode the same gesture drags the selected block to move it.
+            .pointerInput(index, scale, state.editMode, blocks) {
                 detectDragGesturesAfterLongPress(
-                    onDragStart = { state.startSelection(index, it.x / scale, it.y / scale) },
-                    onDrag = { change, _ ->
-                        change.consume()
-                        state.extendSelection(index, change.position.x / scale, change.position.y / scale)
+                    onDragStart = {
+                        if (state.editMode) {
+                            state.tapBlock(index, it.x / scale, it.y / scale, blocks)
+                        } else {
+                            state.startSelection(index, it.x / scale, it.y / scale)
+                        }
                     },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        if (state.editMode) {
+                            state.dragBlock(dragAmount.x / scale, dragAmount.y / scale, blocks)
+                        } else {
+                            state.extendSelection(index, change.position.x / scale, change.position.y / scale)
+                        }
+                    },
+                    onDragEnd = { if (state.editMode) state.endBlockDrag() },
+                    onDragCancel = { if (state.editMode) state.endBlockDrag() },
                 )
             }
             .drawWithContent {
@@ -199,6 +227,46 @@ fun PdfPageItem(state: PdfViewerState, index: Int) {
                 }
                 selection?.rects?.forEach { r ->
                     drawRect(selectionColor.copy(alpha = 0.3f), Offset(r.left * scale, r.top * scale), Size(r.width * scale, r.height * scale))
+                }
+                if (state.editMode) {
+                    val dash = Stroke(
+                        width = 1.5.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)),
+                    )
+                    for (block in blocks) {
+                        val selected = block == state.selectedBlock
+                        val dx = if (selected) state.blockDx else 0f
+                        val dy = if (selected) state.blockDy else 0f
+                        val r = block.rect
+                        if (selected) {
+                            // Cover the original while previewing move/format changes.
+                            drawRect(
+                                Color.White,
+                                Offset(r.left * scale, r.top * scale),
+                                Size(r.width * scale, r.height * scale),
+                            )
+                            drawRect(
+                                selectionColor,
+                                Offset((r.left + dx) * scale, (r.top + dy) * scale),
+                                Size(r.width * scale, r.height * scale),
+                                style = Stroke(2.dp.toPx()),
+                            )
+                        } else {
+                            drawRect(
+                                Color(0xFF1E88E5),
+                                Offset(r.left * scale, r.top * scale),
+                                Size(r.width * scale, r.height * scale),
+                                style = dash,
+                            )
+                        }
+                    }
+                    // Alignment guides while dragging a block.
+                    state.blockGuideX?.let { gx ->
+                        drawLine(Color(0xFFE53935), Offset(gx * scale, 0f), Offset(gx * scale, heightPx.toFloat()), strokeWidth = 1.5.dp.toPx())
+                    }
+                    state.blockGuideY?.let { gy ->
+                        drawLine(Color(0xFFE53935), Offset(0f, gy * scale), Offset(widthPx.toFloat(), gy * scale), strokeWidth = 1.5.dp.toPx())
+                    }
                 }
                 selectedHighlight?.rects?.forEach { r ->
                     drawRect(selectionColor, Offset(r.left * scale, r.top * scale), Size(r.width * scale, r.height * scale), style = Stroke(2.dp.toPx()))
@@ -225,6 +293,12 @@ fun PdfPageItem(state: PdfViewerState, index: Int) {
             },
     ) {
         state.editing?.takeIf { it.field.page == index }?.let { FieldEditor(state, it, scale) }
+        if (state.editMode) {
+            state.selectedBlock?.takeIf { it.page == index }?.let { block ->
+                if (state.blockEditing) BlockEditor(state, block, scale)
+                else if (state.blockDirty) BlockPreview(state, block, scale)
+            }
+        }
         state.choosing?.takeIf { it.page == index }?.let { ChoiceMenu(state, it, scale) }
         // Out of the way while picking a colour, so the page under them can be picked from.
         if (state.eyedropper == null) for (mark in marks) {
@@ -293,6 +367,73 @@ private fun ChoiceMenu(state: PdfViewerState, field: FormField, scale: Float) {
             }
         }
     }
+}
+
+/**
+ * In-place block editor (WPS-style): text field over the block with cursor and
+ * keyboard; Done (keyboard or the block menu) commits through the direct
+ * glyph-removal engine. Capitalization is off so capitals typed stay capitals
+ * and nothing is auto-changed.
+ */
+@Composable
+private fun BlockEditor(state: PdfViewerState, block: PdfTextBlock, scale: Float) {
+    val density = LocalDensity.current
+    val r = block.rect
+    val leftPx = (r.left + state.blockDx) * scale
+    val topPx = (r.top + state.blockDy) * scale
+    val widthPx = maxOf(r.width * scale, with(density) { 180.dp.toPx() })
+    val heightPx = maxOf(r.height * scale, with(density) { 36.dp.toPx() })
+    val fontPx = block.fontPt * state.blockSizeFactor * scale
+    val focus = remember(block) { FocusRequester() }
+    LaunchedEffect(block) { focus.requestFocus() }
+    BasicTextField(
+        value = state.blockText,
+        onValueChange = { state.blockText = it.take(2000) },
+        singleLine = block.lineCount <= 1 && !state.blockText.contains("\n"),
+        textStyle = TextStyle(
+            fontSize = with(density) { fontPx.coerceAtLeast(10f).toSp() },
+            color = state.blockColor?.let { Color(it) } ?: Color.Black,
+            fontWeight = if (state.blockBold == true) androidx.compose.ui.text.font.FontWeight.Bold else null,
+            fontStyle = if (state.blockItalic == true) androidx.compose.ui.text.font.FontStyle.Italic else null,
+        ),
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.None,
+            autoCorrectEnabled = false,
+            imeAction = if (block.lineCount > 1) ImeAction.Default else ImeAction.Done,
+        ),
+        keyboardActions = KeyboardActions(onDone = { state.commitBlock() }),
+        modifier = Modifier
+            .offset { IntOffset(leftPx.roundToInt(), topPx.roundToInt()) }
+            .pixelSize(widthPx.roundToInt().coerceAtLeast(1), heightPx.roundToInt())
+            .background(Color.White)
+            .border(2.dp, MaterialTheme.colorScheme.primary)
+            .focusRequester(focus),
+    )
+}
+
+/** Preview of pending move/format/size changes over the covered original. */
+@Composable
+private fun BlockPreview(state: PdfViewerState, block: PdfTextBlock, scale: Float) {
+    val density = LocalDensity.current
+    val r = block.rect
+    val fontPx = block.fontPt * state.blockSizeFactor * scale
+    Text(
+        text = state.blockText,
+        style = TextStyle(
+            fontSize = with(density) { fontPx.coerceAtLeast(8f).toSp() },
+            color = state.blockColor?.let { Color(it) } ?: Color.Black,
+            fontWeight = if (state.blockBold == true) androidx.compose.ui.text.font.FontWeight.Bold else null,
+            fontStyle = if (state.blockItalic == true) androidx.compose.ui.text.font.FontStyle.Italic else null,
+        ),
+        modifier = Modifier
+            .offset {
+                IntOffset(
+                    ((r.left + state.blockDx) * scale).roundToInt(),
+                    ((r.top + state.blockDy) * scale).roundToInt(),
+                )
+            }
+            .background(Color.White),
+    )
 }
 
 /** Lays out content at an exact pixel size, independent of density rounding. */

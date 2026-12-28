@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package dev.offlineoffice.app.session
+
+import dev.offlineoffice.pdf.PageRect
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PdfTextBlocksTest {
+    private fun line(start: Int, text: String, left: Float, top: Float, width: Float = 200f, height: Float = 12f) =
+        PdfTextLine(start, start + text.length, text, PageRect(left, top, left + width, top + height))
+
+    @Test
+    fun adjacentParagraphLinesGroupIntoOneBlock() {
+        val blocks = PdfTextBlocks.group(
+            0,
+            listOf(
+                line(0, "Baris pertama paragraf", 72f, 100f),
+                line(23, "baris kedua paragraf", 72f, 114f),
+                line(44, "baris ketiga", 72f, 128f),
+            ),
+        )
+        assertEquals(1, blocks.size)
+        assertEquals(3, blocks[0].lineCount)
+        assertEquals("Baris pertama paragraf\nbaris kedua paragraf\nbaris ketiga", blocks[0].text)
+    }
+
+    @Test
+    fun distantAndTableRowsStaySeparateBlocks() {
+        val blocks = PdfTextBlocks.group(
+            0,
+            listOf(
+                line(0, "Judul", 72f, 60f),
+                line(6, "Nama: AFRIZAL", 72f, 120f),
+                line(20, "Nilai: 90", 72f, 150f),
+            ),
+        )
+        assertEquals(3, blocks.size)
+        assertTrue(blocks.all { it.lineCount == 1 })
+    }
+
+    @Test
+    fun blockCapStopsWholePageSelection() {
+        val lines = (0 until 20).map { line(it * 10, "baris $it", 72f, 100f + it * 14f) }
+        val blocks = PdfTextBlocks.group(0, lines)
+        assertTrue(blocks.all { it.lineCount <= PdfTextBlocks.MAX_BLOCK_LINES })
+        assertTrue(blocks.size >= 3)
+    }
+
+    @Test
+    fun tapSelectsWholeBlockNotWord() {
+        val blocks = PdfTextBlocks.group(0, listOf(line(0, "Nama: AFRIZAL", 72f, 100f)))
+        assertEquals("Nama: AFRIZAL", PdfTextBlocks.blockAt(blocks, 150f, 106f, 6f)?.text)
+        assertNull(PdfTextBlocks.blockAt(blocks, 500f, 500f, 6f))
+    }
+
+    @Test
+    fun snapHitsGuidesWithinToleranceOnly() {
+        assertEquals(72f to 72f, PdfTextBlocks.snap(74f, listOf(36f, 72f, 300f)))
+        assertEquals(90f to null, PdfTextBlocks.snap(90f, listOf(36f, 72f, 300f)))
+    }
+
+    @Test
+    fun capitalsArePreservedExactly() {
+        // The WPS minus Oryn reported: capitals must save as capitals.
+        assertEquals("AFRIZAL BARU", PdfTextBlocks.prepare("AFRIZAL BARU  "))
+        assertEquals("Nama: BUDI\nKelas: IX A", PdfTextBlocks.prepare("\nNama: BUDI  \nKelas: IX A\n"))
+        assertEquals("ABC xyz", PdfTextBlocks.prepare("ABC xyz"))
+    }
+
+    @Test
+    fun lineRangesKeepCharacterIndices() {
+        val text = "satu\ndua tiga\n\nempat"
+        val ranges = PdfTextBlocks.lineRanges(text)
+        assertEquals(listOf("satu", "dua tiga", "", "empat"), ranges.map { text.substring(it.first, it.last + 1) })
+    }
+}

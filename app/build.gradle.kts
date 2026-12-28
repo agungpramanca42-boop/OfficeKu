@@ -15,8 +15,8 @@ android {
         applicationId = "com.oryn.dokumenku"
         minSdk = 31
         targetSdk = 36
-        versionCode = 20
-        versionName = "1.4.1"
+        versionCode = 21
+        versionName = "1.5.0"
     }
     // The release key lives outside version control (signing/, git-ignored). Without it,
     // release builds fall back to the debug key, which is fine for local testing only.

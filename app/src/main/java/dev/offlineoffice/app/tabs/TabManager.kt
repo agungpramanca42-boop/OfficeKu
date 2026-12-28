@@ -215,6 +215,12 @@ class TabManager(
      * the engine (black screen, Reload loop) on a 24-page PDF in 1.2.0. Without a range,
      * a heavy PDF is refused here too, as a second line of defence behind the UI dialog.
      */
+    /** Marks an open PDF tab to start in block Edit mode (Home edit entry). */
+    fun markBlockEditMode(tabId: String?) {
+        val session = tabId?.let { (_sessions.value[it] as? SessionState.Ready)?.session }
+        (session as? PdfSession)?.startInBlockEditMode = true
+    }
+
     suspend fun openPdfTextEdit(uri: Uri, pageRange: IntRange? = null): String? {
         val meta = files.meta(uri)
         require(meta.displayName.endsWith(".pdf", ignoreCase = true) || meta.mimeType == "application/pdf") {

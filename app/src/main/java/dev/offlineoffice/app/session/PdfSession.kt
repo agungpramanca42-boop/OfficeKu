@@ -51,6 +51,9 @@ class PdfSession(override val tabId: String) : DocumentSession, SaveAdvice, Docu
     /** The file's name, for things made from it (such as page images). */
     var documentName: String = "Document"
 
+    /** Home "Edit teks asli PDF" lands straight in WPS-style block Edit mode. */
+    var startInBlockEditMode: Boolean = false
+
     private val _dirty = MutableStateFlow(false)
     override val dirty: StateFlow<Boolean> = _dirty.asStateFlow()
 
@@ -246,6 +249,31 @@ class PdfSession(override val tabId: String) : DocumentSession, SaveAdvice, Docu
 
     suspend fun textRects(index: Int, start: Int, end: Int): List<PageRect> =
         if (end <= start) emptyList() else withContext(thread) { document?.textRects(index, start, end) ?: emptyList() }
+
+    /**
+     * WPS-style Edit mode blocks for page [index]: dashed boxes over every text
+     * line, adjacent paragraph lines grouped (see [PdfTextBlocks.group]).
+     * Derived from the page's own text + run rectangles, in page points.
+     */
+    suspend fun textBlocks(index: Int): List<PdfTextBlock> {
+        val text = pageText(index)
+        if (text.isBlank()) return emptyList()
+        val lines = mutableListOf<PdfTextLine>()
+        for (range in PdfTextBlocks.lineRanges(text)) {
+            val lineText = text.substring(range.first, range.last + 1)
+            if (lineText.isBlank()) continue
+            val rects = textRects(index, range.first, range.last + 1)
+            if (rects.isEmpty()) continue
+            val union = rects.reduce { a, b ->
+                PageRect(
+                    minOf(a.left, b.left), minOf(a.top, b.top),
+                    maxOf(a.right, b.right), maxOf(a.bottom, b.bottom),
+                )
+            }
+            lines += PdfTextLine(range.first, range.last + 1, lineText, union)
+        }
+        return PdfTextBlocks.group(index, lines)
+    }
 
     /** Highlight annotations on page [index], cached per revision. */
     suspend fun highlights(index: Int): List<Highlight> {
@@ -578,6 +606,7 @@ class PdfSession(override val tabId: String) : DocumentSession, SaveAdvice, Docu
         rects: List<PageRect>,
         oldText: String,
         newText: String,
+        options: PdfDirectTextEdit.EditOptions = PdfDirectTextEdit.EditOptions(),
     ): PdfDirectTextEdit.Result {
         val dir = workDir ?: throw IOException("Dokumen belum terbuka.")
         val stamp = System.nanoTime()
@@ -592,7 +621,7 @@ class PdfSession(override val tabId: String) : DocumentSession, SaveAdvice, Docu
             }
             val result = try {
                 withContext(Dispatchers.IO) {
-                    PdfDirectTextEdit.edit(input, output, page, rects, oldText, newText)
+                    PdfDirectTextEdit.edit(input, output, page, rects, oldText, newText, options)
                 }
             } catch (e: Exception) {
                 step?.file?.delete()
