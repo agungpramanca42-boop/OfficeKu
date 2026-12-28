@@ -58,6 +58,8 @@ jobs:
           mkdir -p third_party/lok/jniLibs/arm64-v8a third_party/lok/assets
           unzip -o -j /tmp/Libreon-1.1.2-arm64-v8a.apk 'lib/arm64-v8a/*.so' \
             -d third_party/lok/jniLibs/arm64-v8a
+          # liboopdf.so dibangun sendiri oleh engine-pdf, jangan dobel
+          rm -f third_party/lok/jniLibs/arm64-v8a/liboopdf.so
           unzip -o /tmp/Libreon-1.1.2-arm64-v8a.apk 'assets/dist/*' \
             -d third_party/lok
           test -n "$(ls third_party/lok/jniLibs/arm64-v8a/*.so 2>/dev/null)" || {
