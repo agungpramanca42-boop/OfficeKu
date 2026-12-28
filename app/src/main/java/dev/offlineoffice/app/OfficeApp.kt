@@ -8,6 +8,7 @@ import android.webkit.WebView
 import dev.offlineoffice.app.data.AppDatabase
 import dev.offlineoffice.app.data.Settings
 import dev.offlineoffice.app.doc.FileAccess
+import dev.offlineoffice.app.session.PdfDirectTextEdit
 import dev.offlineoffice.app.session.SessionBudget
 import dev.offlineoffice.app.tabs.TabManager
 import java.io.File
@@ -35,6 +36,7 @@ class OfficeApp : Application() {
             WebView.setDataDirectorySuffix("office")
             return
         }
+        PdfDirectTextEdit.init(this) // PdfBox-Android resources for direct PDF text editing
         settings = Settings(this)
         val db = AppDatabase.create(this)
         val heapMb = getSystemService(ActivityManager::class.java).largeMemoryClass

@@ -93,6 +93,9 @@ class PdfSession(override val tabId: String) : DocumentSession, SaveAdvice, Docu
     private var undoDir: File? = null
     private var password: String? = null
 
+    /** Directory holding the working copy; direct text edits stage temp files here. */
+    private var workDir: File? = null
+
     /** Placed but not yet committed marks (survive the viewer leaving composition). */
     private val _marks = MutableStateFlow<List<PdfMark>>(emptyList())
     val marks: StateFlow<List<PdfMark>> = _marks.asStateFlow()
@@ -132,6 +135,7 @@ class PdfSession(override val tabId: String) : DocumentSession, SaveAdvice, Docu
     }
 
     override suspend fun load(file: File, viewState: String?) = withContext(thread) {
+        workDir = file.parentFile
         undoDir = File(file.parentFile, ".pdf-undo-$tabId").apply { deleteRecursively() }
         val snapshot = File(file.parentFile, ".pdf-open-${System.nanoTime()}.pdf")
         file.copyTo(snapshot, overwrite = true)
@@ -550,7 +554,7 @@ class PdfSession(override val tabId: String) : DocumentSession, SaveAdvice, Docu
                 done = doc.insertText(page, " ", rect.left, rect.bottom, 1f, 0xFF000000.toInt(),
                     PageRect(rect.left - 1f, rect.top - 1f, rect.right + 1f, rect.bottom + 1f)) && done
             }
-            val fontSize = (first.height * 0.85f).coerceIn(6f, 72f)
+            val fontSize = PdfEditMetrics.fontSizePt(first) // page points: zoom never enters
             doc.insertText(
                 page, newText.trim(), first.left, first.bottom - first.height * 0.15f,
                 fontSize, 0xFF000000.toInt(),
@@ -559,6 +563,59 @@ class PdfSession(override val tabId: String) : DocumentSession, SaveAdvice, Docu
         }
         if (ok) { contentEdited = true; forceSaveAsNew = true }
         return ok
+    }
+
+    /**
+     * Direct original-text edit (main path, no Draw engine): selected glyphs are removed
+     * from the content stream and [newText] drawn in their place at the original size,
+     * position and colour — all from PDF coordinates, so screen zoom cannot change the
+     * result. Works on the full document whatever its page count. Throws [IOException]
+     * with an Indonesian message when it cannot edit safely; the document is then
+     * untouched and the caller may fall back to the cover rewrite in [replaceText].
+     */
+    suspend fun replaceTextDirect(
+        page: Int,
+        rects: List<PageRect>,
+        oldText: String,
+        newText: String,
+    ): PdfDirectTextEdit.Result {
+        val dir = workDir ?: throw IOException("Dokumen belum terbuka.")
+        val stamp = System.nanoTime()
+        val input = File(dir, ".direct-in-$stamp.pdf")
+        val output = File(dir, ".direct-out-$stamp.pdf")
+        try {
+            val step = withContext(thread) {
+                val doc = checkNotNull(document) { "session closed" }
+                val undo = keepUndoCopy(doc, null)
+                doc.saveTo(input, incremental = false)
+                undo
+            }
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    PdfDirectTextEdit.edit(input, output, page, rects, oldText, newText)
+                }
+            } catch (e: Exception) {
+                step?.file?.delete()
+                throw e
+            }
+            withContext(thread) {
+                val reopened = ParcelFileDescriptor.open(output, ParcelFileDescriptor.MODE_READ_ONLY)
+                    .use { PdfDocument.open(it, password) }
+                document?.close()
+                document = reopened
+                pageSizes = (0 until reopened.pageCount).map(reopened::pageSize)
+                formType = reopened.formType
+                if (step != null) pushUndo(step)
+            }
+            contentEdited = true
+            forceSaveAsNew = true
+            documentChanged()
+            _dirty.value = true
+            return result
+        } finally {
+            input.delete()
+            output.delete()
+        }
     }
 
     /** Stamps "n / total" at the bottom centre of every page. Save defaults to a new file. */

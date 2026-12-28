@@ -30,11 +30,11 @@ import dev.offlineoffice.app.tabs.TabManager
 import kotlinx.coroutines.launch
 
 /**
- * OfficeKu "Edit teks asli" entry: checks the PDF's page count/size first (light PDFium
- * engine), then warns in Indonesian that the layout may shift and saving always makes a
- * new copy. A heavy PDF (many pages — the 24-page case that stopped the Office engine
- * with a black screen in 1.2.0) is never opened whole in Draw: the user picks a page
- * range of at most [PdfTextEditGuard.MAX_PAGES] pages, or falls back to annotation mode.
+ * OfficeKu "Edit teks asli" entry. Main path since 1.4.0 is direct per-page text
+ * editing in PDF mode (long-press a word, "Ganti teks"): glyphs are edited in the PDF
+ * itself, any page count, no Draw import. Draw import stopped the Office engine on
+ * Oryn's phone for the dense tagged Rapor PDF even at a 1-3 page range, so Draw is
+ * only a backup here, behind this warning, for PDFs where it is proven to open.
  */
 @Composable
 fun PdfTextEditEntryDialog(
@@ -146,21 +146,27 @@ fun PdfTextEditEntryDialog(
                         }
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "Hasil simpan jadi salinan baru berisi halaman pilihan itu saja " +
-                                "di Download/OfficeKu. Layout bisa bergeser, file asli tidak diubah. " +
-                                "Buat ganti satu-dua kata saja, mode anotasi punya \"Ganti teks\" " +
-                                "yang ringan: tekan lama kata-katanya lalu ketuk Ganti teks.",
+                            "Cara utama sekarang edit langsung per halaman di mode PDF: " +
+                                "tekan lama kata-katanya lalu ketuk \"Ganti teks\". Itu jalan " +
+                                "buat PDF berapa pun halamannya, tanpa mesin Draw. " +
+                                "Draw di bawah ini cuma cadangan: di PDF padat seperti rapor, " +
+                                "mesinnya pernah berhenti walau cuma 1-3 halaman. " +
+                                "Hasil simpan Draw jadi salinan baru berisi halaman pilihan " +
+                                "itu saja di Download/OfficeKu, layout bisa bergeser, " +
+                                "file asli tidak diubah.",
                         )
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { range?.let(::open) }, enabled = range != null && !opening) {
-                        Text(if (opening) "Membuka…" else "Edit halaman ini saja")
+                    TextButton(onClick = { onDismiss(); onOpenAnnotation() }) {
+                        Text("Edit langsung di mode PDF")
                     }
                 },
                 dismissButton = {
                     Row {
-                        TextButton(onClick = { onDismiss(); onOpenAnnotation() }) { Text("Mode anotasi") }
+                        TextButton(onClick = { range?.let(::open) }, enabled = range != null && !opening) {
+                            Text(if (opening) "Membuka…" else "Tetap coba Draw (cadangan)")
+                        }
                         TextButton(onClick = onDismiss) { Text("Batal") }
                     }
                 },
@@ -171,8 +177,11 @@ fun PdfTextEditEntryDialog(
             title = { Text("Edit teks asli PDF?") },
             text = {
                 Text(
-                    "Teks asli di PDF ini (${current.pageCount} halaman, ${current.sizeMb} MB) " +
-                        "akan bisa diubah langsung (bukan cuma tambah teks di atasnya).\n\n" +
+                    "Cara utama: edit langsung per halaman di mode PDF (tekan lama kata, " +
+                        "ketuk \"Ganti teks\"), jalan buat PDF berapa pun halamannya.\n\n" +
+                        "Draw di sini cuma cadangan buat ubah layout bebas. Teks asli di PDF " +
+                        "ini (${current.pageCount} halaman, ${current.sizeMb} MB) akan dibuka " +
+                        "di Draw (bukan cuma tambah teks di atasnya).\n\n" +
                         (if (current.level == PdfTextEditGuard.Level.SLOW) {
                             "PDF ini lumayan banyak halamannya, membukanya bisa agak lama. " +
                                 "Kalau mesinnya berhenti, jangan Reload berkali-kali: kembali " +
@@ -187,13 +196,15 @@ fun PdfTextEditEntryDialog(
                 )
             },
             confirmButton = {
-                TextButton(onClick = { open(null) }, enabled = !opening) {
-                    Text(if (opening) "Membuka…" else "Lanjut edit teks asli")
+                TextButton(onClick = { onDismiss(); onOpenAnnotation() }) {
+                    Text("Edit langsung di mode PDF")
                 }
             },
             dismissButton = {
                 Row {
-                    TextButton(onClick = { onDismiss(); onOpenAnnotation() }) { Text("Mode anotasi") }
+                    TextButton(onClick = { open(null) }, enabled = !opening) {
+                        Text(if (opening) "Membuka…" else "Tetap coba Draw (cadangan)")
+                    }
                     TextButton(onClick = onDismiss) { Text("Batal") }
                 }
             },

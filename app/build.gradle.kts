@@ -15,8 +15,8 @@ android {
         applicationId = "com.oryn.dokumenku"
         minSdk = 31
         targetSdk = 36
-        versionCode = 18
-        versionName = "1.3.0"
+        versionCode = 19
+        versionName = "1.4.0"
     }
     // The release key lives outside version control (signing/, git-ignored). Without it,
     // release builds fall back to the debug key, which is fine for local testing only.
@@ -68,6 +68,9 @@ ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
 dependencies {
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
+    // Direct PDF text-object editing (main Edit teks asli path, no Draw import).
+    // PdfBox-Android 2.0.27.0, Apache-2.0, AAR 3,254,019 bytes; see OFFICEKU-NOTICE.md.
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     implementation(project(":engine-pdf"))
     implementation(project(":engine-office"))
     implementation(libs.androidx.core.ktx)

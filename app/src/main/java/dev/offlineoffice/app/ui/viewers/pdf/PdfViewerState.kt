@@ -463,15 +463,31 @@ class PdfViewerState(
         session.selectedText = null
     }
 
-    /** OfficeKu lightweight replace of the selected original text (no Draw engine). */
+    /**
+     * OfficeKu direct replace of the selected original text (main path, no Draw engine):
+     * glyphs are removed from the content stream and the replacement drawn at the
+     * original size/position from PDF coordinates, whatever the screen zoom. Falls back
+     * to the cover rewrite only when direct editing is not safe for that text.
+     */
     fun replaceSelection(newText: String) {
         val s = selection ?: return
         clearSelection()
         scope.launch {
-            if (session.replaceText(s.page, s.rects, newText)) {
-                onMessage("Teks diganti. Simpan sebagai file baru supaya file asli tidak berubah.")
+            val direct = runCatching {
+                session.replaceTextDirect(s.page, s.rects, s.text, newText)
+            }
+            if (direct.isSuccess) {
+                onMessage(
+                    "Teks asli diganti, ukurannya mengikuti teks aslinya. " +
+                        "Simpan sebagai file baru supaya file asli tidak berubah.",
+                )
+            } else if (session.replaceText(s.page, s.rects, newText)) {
+                onMessage(
+                    "Teks diganti dengan cara tutup-tulis (teks lama masih tertutup di file). " +
+                        "Simpan sebagai file baru supaya file asli tidak berubah.",
+                )
             } else {
-                onMessage("Gagal mengganti teks itu")
+                onMessage(direct.exceptionOrNull()?.message ?: "Gagal mengganti teks itu")
             }
         }
     }
