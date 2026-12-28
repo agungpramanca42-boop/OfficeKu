@@ -426,7 +426,7 @@ object PdfDirectTextEdit {
                     }
                 }
                 if (!drop) {
-                    out += operands
+                    out.addAll(operands)
                     out += tok
                 }
                 operands.clear()
