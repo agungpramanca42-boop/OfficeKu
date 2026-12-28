@@ -463,6 +463,19 @@ class PdfViewerState(
         session.selectedText = null
     }
 
+    /** OfficeKu lightweight replace of the selected original text (no Draw engine). */
+    fun replaceSelection(newText: String) {
+        val s = selection ?: return
+        clearSelection()
+        scope.launch {
+            if (session.replaceText(s.page, s.rects, newText)) {
+                onMessage("Teks diganti. Simpan sebagai file baru supaya file asli tidak berubah.")
+            } else {
+                onMessage("Gagal mengganti teks itu")
+            }
+        }
+    }
+
     fun highlightSelection(argb: Int, type: AnnotType = AnnotType.HIGHLIGHT) {
         val s = selection ?: return
         clearSelection()

@@ -124,6 +124,7 @@ fun PdfViewer(session: PdfSession, onEditPdfText: () -> Unit = {}) {
     // True size: a point is 1/72 inch, and Android draws 160 dp per inch.
     state.actualScale = LocalDensity.current.density * 160f / 72f
     var showThumbnails by remember { mutableStateOf(false) }
+    var showTools by remember { mutableStateOf(false) }
     var showSignatures by remember { mutableStateOf(false) }
 
     LaunchedEffect(listState) {
@@ -159,6 +160,7 @@ fun PdfViewer(session: PdfSession, onEditPdfText: () -> Unit = {}) {
                 onThumbnails = { state.commitEdit(); state.finishDrawing(); showThumbnails = true },
                 onSign = { state.commitEdit(); state.finishDrawing(); state.signatureTarget = null; showSignatures = true },
                 onEditText = { state.commitEdit(); state.finishDrawing(); onEditPdfText() },
+                onTools = { state.commitEdit(); state.finishDrawing(); showTools = true },
             )
         }
         if (session.formType == FormType.XFA_FULL) {
@@ -247,6 +249,9 @@ fun PdfViewer(session: PdfSession, onEditPdfText: () -> Unit = {}) {
             onMessage = onMessage,
         )
     }
+    if (showTools) {
+        PdfToolsDialog(session = session, onDismiss = { showTools = false }, onMessage = onMessage)
+    }
     state.noteDraft?.let { NoteDialog(onAdd = state::addNote, onDismiss = { state.noteDraft = null }) }
     state.pendingLink?.let { LinkDialog(it, onDismiss = { state.pendingLink = null }) }
     if (showSignatures) {
@@ -281,7 +286,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.detectPi
 }
 
 @Composable
-private fun PdfToolbar(state: PdfViewerState, onThumbnails: () -> Unit, onSign: () -> Unit, onEditText: () -> Unit) {
+private fun PdfToolbar(state: PdfViewerState, onThumbnails: () -> Unit, onSign: () -> Unit, onEditText: () -> Unit, onTools: () -> Unit) {
     var fillMenu by remember { mutableStateOf(false) }
     var zoomMenu by remember { mutableStateOf(false) }
     var annotateMenu by remember { mutableStateOf(false) }
@@ -376,6 +381,12 @@ private fun PdfToolbar(state: PdfViewerState, onThumbnails: () -> Unit, onSign: 
                 Spacer(Modifier.width(4.dp))
                 Text("Edit teks asli")
             }
+            // OfficeKu PDF Studio-like tools: page numbers, watermark, extract text.
+            TextButton(onClick = onTools) {
+                Icon(Icons.Outlined.Brush, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Alat PDF")
+            }
         }
     }
 }
@@ -429,6 +440,15 @@ private fun SelectionBar(state: PdfViewerState, selection: PdfTextSelection) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(if (words == 1) "1 word" else "$words words", Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.labelLarge)
             TextButton(onClick = { clipboard.setText(AnnotatedString(selection.text.trim())); state.clearSelection() }) { Text("Copy") }
+            var showReplace by remember(selection) { mutableStateOf(false) }
+            TextButton(onClick = { showReplace = true }) { Text("Ganti teks") }
+            if (showReplace) {
+                ReplaceTextDialog(
+                    original = selection.text,
+                    onDismiss = { showReplace = false },
+                    onReplace = { showReplace = false; state.replaceSelection(it) },
+                )
+            }
             PdfViewerState.HIGHLIGHT_COLORS.forEachIndexed { i, argb ->
                 Box(
                     Modifier

@@ -2,7 +2,11 @@
 
 OfficeKu is a fork of Libreon (GPL-3.0-or-later, see LICENSE), rebranded
 with package `com.oryn.dokumenku`, an ML Kit document-scan module, and
-outputs in `Download/OfficeKu`. Version 1.2.1 guards that mode against many-page PDFs that stop the
+outputs in `Download/OfficeKu`. Version 1.3.0 tightens the Draw page range to
+3 pages with a text-density check after a 10-page range still stopped the
+engine, adds a lightweight PDFium "Ganti teks" replacement, and adds PDF
+tools (page numbers, watermark text, extract text) with no paywall (see
+LAPORAN-PDFSTUDIO.md). Version 1.2.1 guards that mode against many-page PDFs that stop the
 engine on a phone (page-range editing, Indonesian crash screen with a
 capped retry and clear exits) and replaces the upstream fox launcher icon
 and in-app logo with an OfficeKu document/K icon (see

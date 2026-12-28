@@ -197,7 +197,14 @@ class TabManager(
                     e,
                 )
             }
-            document.use { PdfTextEditGuard.assess(it.pageCount, descriptor.statSize) }
+            document.use { doc ->
+                // Estimate text density from up to 10 sampled pages (light PDFium reads):
+                // dense text, not file size, is what stopped Draw on Oryn's phone.
+                val sampled = minOf(doc.pageCount, 10)
+                val sampledChars = (0 until sampled).sumOf { doc.pageText(it).length }
+                val totalChars = if (sampled == 0) 0 else sampledChars * doc.pageCount / sampled
+                PdfTextEditGuard.assess(doc.pageCount, descriptor.statSize, totalChars)
+            }
         }
     }
 
@@ -256,7 +263,12 @@ class TabManager(
     private suspend fun preparePdfTextEditCopy(copy: File, pageRange: IntRange?): File =
         withContext(Dispatchers.IO) {
             val assessment = ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                PdfDocument.open(pfd).use { PdfTextEditGuard.assess(it.pageCount, copy.length()) }
+                PdfDocument.open(pfd).use { doc ->
+                    val sampled = minOf(doc.pageCount, 10)
+                    val sampledChars = (0 until sampled).sumOf { doc.pageText(it).length }
+                    val totalChars = if (sampled == 0) 0 else sampledChars * doc.pageCount / sampled
+                    PdfTextEditGuard.assess(doc.pageCount, copy.length(), totalChars)
+                }
             }
             if (pageRange == null) {
                 if (assessment.level == PdfTextEditGuard.Level.TOO_HEAVY) {
@@ -288,6 +300,19 @@ class TabManager(
                     "Halaman ${pageRange.first}-${pageRange.last} saja sudah $mb MB, terlalu berat " +
                         "untuk edit teks asli di HP. Pilih rentang yang lebih sedikit halamannya, " +
                         "atau pakai mode anotasi. File asli tidak diubah.",
+                )
+            }
+            val rangeChars = ParcelFileDescriptor.open(subset, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfDocument.open(pfd).use { doc ->
+                    (0 until doc.pageCount).sumOf { doc.pageText(it).length }
+                }
+            }
+            if (PdfTextEditGuard.rangeTooDense(rangeChars)) {
+                subset.delete()
+                throw IOException(
+                    "Halaman ${pageRange.first}-${pageRange.last} teksnya terlalu padat untuk " +
+                        "edit teks asli di HP. Pilih rentang yang lebih sedikit (1 halaman saja), " +
+                        "atau pakai \"Ganti teks\" ringan / mode anotasi. File asli tidak diubah.",
                 )
             }
             copy.delete()

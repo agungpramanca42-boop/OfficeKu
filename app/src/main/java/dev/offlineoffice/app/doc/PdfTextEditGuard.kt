@@ -18,11 +18,24 @@ package dev.offlineoffice.app.doc
  * This file is pure logic (no Android types) so it can be unit-tested on the JVM.
  */
 object PdfTextEditGuard {
-    /** Most pages Draw may import in one go on a phone. */
-    const val MAX_PAGES = 10
+    /**
+     * Most pages Draw may import in one go on a phone. Was 10 in 1.2.1, but Oryn's phone
+     * still stopped on a 10-page range of the dense-text Rapor PDF (24 pages, 604 kB), so
+     * the safe range is now much smaller: edit 1-3 pages at a time.
+     */
+    const val MAX_PAGES = 3
 
     /** Above this many pages we warn that opening may be slow, even though it is allowed. */
-    const val SLOW_PAGES = 6
+    const val SLOW_PAGES = 2
+
+    /**
+     * Most extracted-text characters Draw may import at once. The Rapor PDF holds 15.989
+     * characters in 2.256 text blocks over 24 pages (~94 blocks/page); its 10-page range
+     * (~6.550 characters, ~940 text shapes) still stopped the engine, while 3 pages is
+     * ~2.000 characters. Dense pages therefore count as heavy even when the page count
+     * looks small.
+     */
+    const val MAX_CHARS = 6_000
 
     /** Whole-file size above which a PDF counts as heavy for Draw, whatever its page count. */
     const val MAX_BYTES = 15L * 1024 * 1024
@@ -48,18 +61,24 @@ object PdfTextEditGuard {
         val pageCount: Int,
         val sizeBytes: Long,
         val level: Level,
+        /** Estimated extracted-text characters in the whole PDF, or -1 when unknown. */
+        val totalChars: Int = -1,
     ) {
         val sizeMb: String get() = "%.1f".format(sizeBytes / (1024.0 * 1024.0)).replace('.', ',')
     }
 
-    fun assess(pageCount: Int, sizeBytes: Long): Assessment {
+    fun assess(pageCount: Int, sizeBytes: Long, totalChars: Int = -1): Assessment {
         val level = when {
-            pageCount > MAX_PAGES || sizeBytes > MAX_BYTES -> Level.TOO_HEAVY
+            pageCount > MAX_PAGES || sizeBytes > MAX_BYTES ||
+                (totalChars >= 0 && totalChars > MAX_CHARS) -> Level.TOO_HEAVY
             pageCount >= SLOW_PAGES -> Level.SLOW
             else -> Level.OK
         }
-        return Assessment(pageCount, sizeBytes, level)
+        return Assessment(pageCount, sizeBytes, level, totalChars)
     }
+
+    /** True when an extracted range is still too dense for Draw, whatever its page count. */
+    fun rangeTooDense(rangeChars: Int): Boolean = rangeChars > MAX_CHARS
 
     /** First suggested range for a heavy PDF: pages 1..MAX_PAGES (1-based, inclusive). */
     fun suggestedRange(pageCount: Int): IntRange = 1..minOf(MAX_PAGES, maxOf(pageCount, 1))

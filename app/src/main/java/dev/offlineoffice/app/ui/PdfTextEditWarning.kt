@@ -147,7 +147,9 @@ fun PdfTextEditEntryDialog(
                         Spacer(Modifier.height(8.dp))
                         Text(
                             "Hasil simpan jadi salinan baru berisi halaman pilihan itu saja " +
-                                "di Download/OfficeKu. Layout bisa bergeser, file asli tidak diubah.",
+                                "di Download/OfficeKu. Layout bisa bergeser, file asli tidak diubah. " +
+                                "Buat ganti satu-dua kata saja, mode anotasi punya \"Ganti teks\" " +
+                                "yang ringan: tekan lama kata-katanya lalu ketuk Ganti teks.",
                         )
                     }
                 },

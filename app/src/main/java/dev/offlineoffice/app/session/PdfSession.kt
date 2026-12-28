@@ -105,6 +105,9 @@ class PdfSession(override val tabId: String) : DocumentSession, SaveAdvice, Docu
     /** Page content was rewritten since load, so saves must be full rather than incremental. */
     private var contentEdited = false
 
+    /** OfficeKu tools/replace-text edits: Save must default to a new file, original untouched. */
+    private var forceSaveAsNew = false
+
     /** The source ends in a classic xref table, so PDFium's incremental output is well-formed. */
     private var incrementalSafe = false
 
@@ -526,10 +529,82 @@ class PdfSession(override val tabId: String) : DocumentSession, SaveAdvice, Docu
     override fun markSaved() {
         _dirty.value = false
         _signed.value = false
+        forceSaveAsNew = false
+    }
+
+    // --- OfficeKu PDF tools (PDF Studio-like, no paywall) ---
+
+    /**
+     * Lightweight original-text replacement that never starts the Draw engine: the selected
+     * text's rectangles are covered and [newText] is written in their place with PDFium.
+     * Honest limit: the old glyphs stay in the file under the cover (still extractable);
+     * only Draw edit removes/reflows them. Save defaults to a new file.
+     */
+    suspend fun replaceText(page: Int, rects: List<PageRect>, newText: String): Boolean {
+        if (rects.isEmpty() || newText.isBlank()) return false
+        val first = rects.first()
+        val ok = edit { doc ->
+            var done = true
+            // Cover every selected line, then write the replacement on the first line.
+            for (rect in rects.drop(1)) {
+                done = doc.insertText(page, " ", rect.left, rect.bottom, 1f, 0xFF000000.toInt(),
+                    PageRect(rect.left - 1f, rect.top - 1f, rect.right + 1f, rect.bottom + 1f)) && done
+            }
+            val fontSize = (first.height * 0.85f).coerceIn(6f, 72f)
+            doc.insertText(
+                page, newText.trim(), first.left, first.bottom - first.height * 0.15f,
+                fontSize, 0xFF000000.toInt(),
+                PageRect(first.left - 1f, first.top - 1f, first.right + 1f, first.bottom + 1f),
+            ) && done
+        }
+        if (ok) { contentEdited = true; forceSaveAsNew = true }
+        return ok
+    }
+
+    /** Stamps "n / total" at the bottom centre of every page. Save defaults to a new file. */
+    suspend fun addPageNumbers(): Boolean {
+        val total = pageSizes.size
+        val ok = edit { doc ->
+            var done = true
+            pageSizes.forEachIndexed { index, size ->
+                val label = "${index + 1} / $total"
+                done = doc.insertText(index, label, size.width / 2f - label.length * 3f,
+                    size.height - 24f, 10f, 0xFF444444.toInt()) && done
+            }
+            done
+        }
+        if (ok) { contentEdited = true; forceSaveAsNew = true }
+        return ok
+    }
+
+    /** Stamps a light-grey watermark text across the middle of every page. */
+    suspend fun addWatermark(text: String): Boolean {
+        if (text.isBlank()) return false
+        val ok = edit { doc ->
+            var done = true
+            pageSizes.forEachIndexed { index, size ->
+                val fontSize = (size.width / maxOf(text.length, 1) * 1.4f).coerceIn(18f, 64f)
+                done = doc.insertText(index, text.trim(),
+                    (size.width - text.length * fontSize * 0.55f) / 2f,
+                    size.height / 2f, fontSize, 0x55AAAAAA) && done
+            }
+            done
+        }
+        if (ok) { contentEdited = true; forceSaveAsNew = true }
+        return ok
+    }
+
+    /** All extracted text, page by page, for saving as a .txt copy. */
+    suspend fun allText(): String = buildString {
+        for (index in pageSizes.indices) {
+            append("--- Halaman ${index + 1} ---\n")
+            append(pageText(index))
+            append("\n\n")
+        }
     }
 
     /** Also for a signature that is placed but not committed, since saving commits it. */
-    override val prefersSaveAsNew: Boolean get() = _signed.value || _marks.value.any { it is PdfMark.Signature }
+    override val prefersSaveAsNew: Boolean get() = forceSaveAsNew || _signed.value || _marks.value.any { it is PdfMark.Signature }
 
     override fun suggestedSaveName(displayName: String): String {
         val base = displayName.removeSuffix(".pdf").removeSuffix(".PDF").trimEnd().removeSuffix(" (signed)")
