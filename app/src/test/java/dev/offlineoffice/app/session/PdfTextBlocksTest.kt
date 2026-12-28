@@ -3,6 +3,7 @@ package dev.offlineoffice.app.session
 
 import dev.offlineoffice.pdf.PageRect
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -74,5 +75,39 @@ class PdfTextBlocksTest {
         val text = "satu\ndua tiga\n\nempat"
         val ranges = PdfTextBlocks.lineRanges(text)
         assertEquals(listOf("satu", "dua tiga", "", "empat"), ranges.map { text.substring(it.first, it.last + 1) })
+    }
+
+    @Test
+    fun signatureColumnsSplitIntoSeparateBlocks() {
+        // Rapor signature row: far-apart columns on one extracted line (1.5.1).
+        fun word(text: String, left: Float, width: Float) =
+            PdfTextLine(0, text.length, text, PageRect(left, 263f, left + width, 275f))
+        val segments = PdfTextBlocks.splitColumns(
+            listOf(
+                word("IDA", 211f, 15f), word("NURSANTI,", 229f, 47f), word("S.Pd.I", 279f, 23f),
+                word("SRI", 417f, 15f), word("HARTATI,", 436f, 45f), word("S.Pd", 484f, 20f),
+            ),
+        )
+        assertEquals(2, segments.size)
+        assertEquals("IDA NURSANTI, S.Pd.I", segments[0].text)
+        assertEquals("SRI HARTATI, S.Pd", segments[1].text)
+        assertTrue(segments[0].rect.right < 320f)
+        assertTrue(segments[1].rect.left > 400f)
+        // Normal word gaps stay one segment.
+        val one = PdfTextBlocks.splitColumns(
+            listOf(word("Nama", 60f, 30f), word("Murid", 94f, 30f), word("AFRIZAL", 140f, 45f)),
+        )
+        assertEquals(1, one.size)
+    }
+
+    @Test
+    fun selectionMatchToleratesExtractorDifferences() {
+        // Column order / spacing differ between PDFium and PdfBox: still valid.
+        assertTrue(PdfTextBlocks.selectionMatches("SRI HARTATI S Pd IDA NURSANTI", "IDA NURSANTI, S.Pd.I"))
+        assertTrue(PdfTextBlocks.selectionMatches("NIP196903102023212002", "NIP 196903102023212002"))
+        assertTrue(PdfTextBlocks.selectionMatches("AFRIZAL", "AFRIZAL"))
+        // Genuinely different text under the rects: reject, never wrong-target.
+        assertFalse(PdfTextBlocks.selectionMatches("Kelas 9A Semester 1", "IDA NURSANTI, S.Pd.I"))
+        assertFalse(PdfTextBlocks.selectionMatches("Bengkalis Desember", "SRI HARTATI"))
     }
 }

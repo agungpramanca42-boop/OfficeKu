@@ -176,6 +176,19 @@ fun PdfViewer(session: PdfSession, onEditPdfText: () -> Unit = {}) {
             Notice("This form uses XFA, which is not supported. Only its static content is shown and it cannot be filled.")
         }
         if (state.searchOpen) SearchBar(state)
+        // Edit-mode banner/menu sit in the layout above the page (1.5.1):
+        // as an overlay the banner covered the page top and the block menu
+        // ran off the right edge with Terapkan cut off.
+        if (state.editMode && state.selectedBlock == null) {
+            Notice(
+                "Mode Edit: ketuk blok berkotak putus-putus untuk memilih satu baris/blok. " +
+                    "Tahan lalu seret blok untuk memindahkannya. Huruf kapital bisa, berapa pun halamannya.",
+                action = "Selesai",
+            ) { state.exitEditMode() }
+        }
+        if (state.editMode && state.selectedBlock != null) {
+            BlockBar(state)
+        }
 
         val density = LocalDensity.current
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF5F6368)).clipToBounds()) {
@@ -207,21 +220,6 @@ fun PdfViewer(session: PdfSession, onEditPdfText: () -> Unit = {}) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     items(session.pageSizes.size) { index -> PdfPageItem(state, index) }
-                }
-            }
-            // Floats over the pages so the layout (and the tap target) does not shift when it goes.
-            if (state.editMode && state.selectedBlock == null) {
-                Box(Modifier.align(Alignment.TopCenter).padding(8.dp)) {
-                    Notice(
-                        "Mode Edit: ketuk blok berkotak putus-putus untuk memilih satu baris/blok. " +
-                            "Tahan lalu seret blok untuk memindahkannya. Huruf kapital bisa, berapa pun halamannya.",
-                        action = "Selesai",
-                    ) { state.exitEditMode() }
-                }
-            }
-            if (state.editMode) {
-                state.selectedBlock?.let {
-                    Box(Modifier.align(Alignment.TopCenter).padding(8.dp)) { BlockBar(state) }
                 }
             }
             state.tool?.let { tool ->
@@ -461,42 +459,62 @@ private fun SearchBar(state: PdfViewerState) {
 @Composable
 private fun BlockBar(state: PdfViewerState) {
     var formatMenu by remember { mutableStateOf(false) }
-    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.secondaryContainer, shadowElevation = 4.dp) {
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    // Full-width, two rows (1.5.1): the old single scrolling row was centred
+    // wider than the screen, cutting Terapkan off the right edge.
+    Surface(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shadowElevation = 4.dp,
+    ) {
+        Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
             if (state.blockEditing) {
-                TextButton(onClick = { state.commitBlock() }) { Text("Done") }
-                TextButton(onClick = { state.blockEditing = false }) { Text("Batal edit") }
-            } else {
-                TextButton(onClick = { state.blockEditing = true }) { Text("Edit") }
-                TextButton(onClick = { state.commitBlock(delete = true) }) { Text("Hapus") }
-                Box {
-                    TextButton(onClick = { formatMenu = true }) { Text("Format") }
-                    DropdownMenu(expanded = formatMenu, onDismissRequest = { formatMenu = false }) {
-                        DropdownMenuItem(
-                            text = { Text((if (state.blockBold == true) "✓ " else "") + "Tebal") },
-                            onClick = { state.blockBold = if (state.blockBold == true) false else true },
-                        )
-                        DropdownMenuItem(
-                            text = { Text((if (state.blockItalic == true) "✓ " else "") + "Miring") },
-                            onClick = { state.blockItalic = if (state.blockItalic == true) false else true },
-                        )
-                        listOf("Hitam" to 0xFF000000.toInt(), "Merah" to 0xFFE53935.toInt(), "Biru" to 0xFF1E88E5.toInt())
-                            .forEach { (label, argb) ->
-                                DropdownMenuItem(
-                                    text = { Text((if (state.blockColor == argb) "✓ " else "") + "Warna $label") },
-                                    onClick = { state.blockColor = argb; formatMenu = false },
-                                )
-                            }
-                    }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { state.commitBlock() }) { Text("Done") }
+                    TextButton(onClick = { state.blockEditing = false }) { Text("Batal edit") }
                 }
-                TextButton(onClick = { state.stepBlockSize(up = false) }) { Text("A−") }
-                Text(
-                    "${(state.blockSizeFactor * 100).toInt()}%",
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                TextButton(onClick = { state.stepBlockSize(up = true) }) { Text("A+") }
-                TextButton(onClick = { state.commitBlock() }, enabled = state.blockDirty) { Text("Terapkan") }
-                TextButton(onClick = { state.clearBlock() }) { Text("Batal") }
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = { state.blockEditing = true }) { Text("Edit") }
+                    TextButton(onClick = { state.commitBlock(delete = true) }) { Text("Hapus") }
+                    Box {
+                        TextButton(onClick = { formatMenu = true }) { Text("Format") }
+                        DropdownMenu(expanded = formatMenu, onDismissRequest = { formatMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text((if (state.blockBold == true) "✓ " else "") + "Tebal") },
+                                onClick = { state.blockBold = if (state.blockBold == true) false else true },
+                            )
+                            DropdownMenuItem(
+                                text = { Text((if (state.blockItalic == true) "✓ " else "") + "Miring") },
+                                onClick = { state.blockItalic = if (state.blockItalic == true) false else true },
+                            )
+                            listOf("Hitam" to 0xFF000000.toInt(), "Merah" to 0xFFE53935.toInt(), "Biru" to 0xFF1E88E5.toInt())
+                                .forEach { (label, argb) ->
+                                    DropdownMenuItem(
+                                        text = { Text((if (state.blockColor == argb) "✓ " else "") + "Warna $label") },
+                                        onClick = { state.blockColor = argb; formatMenu = false },
+                                    )
+                                }
+                        }
+                    }
+                    TextButton(onClick = { state.stepBlockSize(up = false) }) { Text("A−") }
+                    Text(
+                        "${(state.blockSizeFactor * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    TextButton(onClick = { state.stepBlockSize(up = true) }) { Text("A+") }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = { state.clearBlock() }) { Text("Batal") }
+                    TextButton(onClick = { state.commitBlock() }, enabled = state.blockDirty) { Text("Terapkan") }
+                }
             }
         }
     }

@@ -177,11 +177,11 @@ object PdfDirectTextEdit {
                         "File asli tidak diubah.",
                 )
             }
-            val found = target.joinToString("") { it.unicode }.replace(Regex("\\s+"), " ").trim()
-            val wanted = oldText.replace(Regex("\\s+"), " ").trim()
-            if (wanted.isNotEmpty() && found.isNotEmpty() &&
-                !found.contains(wanted) && !wanted.contains(found)
-            ) {
+            val found = target.joinToString("") { it.unicode }
+            // Tolerant, order-free match (1.5.1): PDFium and PdfBox disagree
+            // on spacing/column order, and exact containment rejected valid
+            // signature-line edits. Rects already pin the position.
+            if (!PdfTextBlocks.selectionMatches(found, oldText)) {
                 throw IOException(
                     "Teks di posisi itu berubah dari yang dipilih, jadi tidak diganti " +
                         "supaya tidak salah sasaran. Pilih lagi kata-katanya.",

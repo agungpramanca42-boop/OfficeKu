@@ -262,15 +262,24 @@ class PdfSession(override val tabId: String) : DocumentSession, SaveAdvice, Docu
         for (range in PdfTextBlocks.lineRanges(text)) {
             val lineText = text.substring(range.first, range.last + 1)
             if (lineText.isBlank()) continue
-            val rects = textRects(index, range.first, range.last + 1)
-            if (rects.isEmpty()) continue
-            val union = rects.reduce { a, b ->
-                PageRect(
-                    minOf(a.left, b.left), minOf(a.top, b.top),
-                    maxOf(a.right, b.right), maxOf(a.bottom, b.bottom),
-                )
+            // Split the line into words, then into columns (1.5.1): signature
+            // rows hold far-apart columns on one extracted line, and one wide
+            // union block made edits overwrite the neighbouring column.
+            val words = mutableListOf<PdfTextLine>()
+            for (match in Regex("\\S+").findAll(lineText)) {
+                val start = range.first + match.range.first
+                val end = range.first + match.range.last + 1
+                val rects = textRects(index, start, end)
+                if (rects.isEmpty()) continue
+                val union = rects.reduce { a, b ->
+                    PageRect(
+                        minOf(a.left, b.left), minOf(a.top, b.top),
+                        maxOf(a.right, b.right), maxOf(a.bottom, b.bottom),
+                    )
+                }
+                words += PdfTextLine(start, end, match.value, union)
             }
-            lines += PdfTextLine(range.first, range.last + 1, lineText, union)
+            lines += PdfTextBlocks.splitColumns(words)
         }
         return PdfTextBlocks.group(index, lines)
     }

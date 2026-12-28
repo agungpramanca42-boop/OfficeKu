@@ -36,6 +36,13 @@ object PdfTextBlocks {
     const val MAX_BLOCK_LINES = 8
     const val SNAP_TOLERANCE_PT = 4f
 
+    /**
+     * Horizontal gap (page points) that separates two columns on one extracted
+     * line. Word gaps are a few points; the Rapor signature columns sit 77-135 pt
+     * apart, so 28 pt splits columns without splitting justified paragraphs.
+     */
+    const val COLUMN_GAP_PT = 28f
+
     /** Splits [pageText] into lines with character ranges (newline excluded). */
     fun lineRanges(pageText: String): List<IntRange> {
         val out = mutableListOf<IntRange>()
@@ -98,6 +105,70 @@ object PdfTextBlocks {
         val overlap = min(a.right, b.right) - max(a.left, b.left)
         val aligned = abs(a.left - b.left) <= 12f
         return aligned || overlap > 0.3f * min(a.width, b.width)
+    }
+
+    /**
+     * Splits one extracted line's words into column segments (1.5.1): a line
+     * like the Rapor signature row holds two/three far-apart columns, and
+     * unioning it made one wide block whose edit overwrote the next column.
+     * [words] are word-sized lines in reading order; consecutive words stay
+     * together until a gap over [COLUMN_GAP_PT] (scaled by line height).
+     */
+    fun splitColumns(words: List<PdfTextLine>): List<PdfTextLine> {
+        val usable = words.filter { it.text.isNotBlank() && it.rect.width > 0f }
+        if (usable.isEmpty()) return emptyList()
+        val segments = mutableListOf<PdfTextLine>()
+        var current = mutableListOf(usable.first())
+        fun flush() {
+            val rect = current.map { it.rect }.reduce { a, b ->
+                PageRect(min(a.left, b.left), min(a.top, b.top), max(a.right, b.right), max(a.bottom, b.bottom))
+            }
+            segments += PdfTextLine(
+                current.first().start, current.last().end,
+                current.joinToString(" ") { it.text.trim() }, rect,
+            )
+            current = mutableListOf()
+        }
+        for (word in usable.drop(1)) {
+            val prev = current.last()
+            val gap = word.rect.left - prev.rect.right
+            val limit = max(COLUMN_GAP_PT, prev.rect.height * 2.2f)
+            if (gap > limit) flush()
+            current += word
+        }
+        flush()
+        return segments
+    }
+
+    /**
+     * Stale-selection guard for direct edit (1.5.1): does the text the engine
+     * found under the selection rects still match what the user selected?
+     * PDFium (selection) and PdfBox (engine) disagree on spacing, column
+     * order and punctuation, so exact containment rejected valid signature
+     * edits twice on Oryn's phone. Accept when most wanted tokens are found
+     * (order-free); reject genuinely different text so we never edit the
+     * wrong target. Position is already pinned by the rects.
+     */
+    fun selectionMatches(found: String, wanted: String): Boolean {
+        fun tokens(text: String) = text.lowercase()
+            .split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+        val want = tokens(wanted)
+        val got = tokens(found)
+        if (want.isEmpty() || got.isEmpty()) return true
+        val gotCounts = got.groupingBy { it }.eachCount().toMutableMap()
+        var matched = 0
+        for (token in want) {
+            val left = gotCounts[token] ?: 0
+            if (left > 0) {
+                matched++
+                gotCounts[token] = left - 1
+            }
+        }
+        if (matched.toFloat() / want.size >= 0.6f) return true
+        // Single long token (e.g. a NIP) split differently by the extractors.
+        val wantFlat = want.joinToString("")
+        val gotFlat = got.joinToString("")
+        return wantFlat.length >= 6 && (gotFlat.contains(wantFlat) || wantFlat.contains(gotFlat))
     }
 
     /** The block containing (x, y), else the nearest within [tolerancePt], else null. */
