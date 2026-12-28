@@ -54,7 +54,7 @@ enum class PageImageQuality(val label: String, val dpi: Int) {
 
 /**
  * Saves pages of a PDF as images (issue #16): to the gallery, in a folder of their own
- * (Pictures/Libreon/<document name>), or straight to another app with Share. Saving to the
+ * (Pictures/OfficeKu/<document name>), or straight to another app with Share. Saving to the
  * gallery needs no permission: Android lets an app add its own pictures.
  *
  * [selection] is the pages picked in the Pages sheet; without it every page is saved.
@@ -88,7 +88,7 @@ fun PageImagesDialog(session: PdfSession, documentName: String, selection: List<
                     shareImages(context, uris, format)
                 } else {
                     val what = if (uris.size == 1) "1 image" else "${uris.size} images"
-                    Toast.makeText(context, "Saved $what to Pictures/Libreon/$base", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, "Saved $what to Pictures/OfficeKu/$base", Toast.LENGTH_LONG).show()
                 }
                 onDismiss()
             }.onFailure {

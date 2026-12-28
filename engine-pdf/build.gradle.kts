@@ -10,7 +10,7 @@ android {
 
     defaultConfig {
         minSdk = 31
-        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        ndk { abiFilters += listOf("arm64-v8a") }
         externalNativeBuild {
             cmake {
                 arguments += listOf(
@@ -36,7 +36,7 @@ android {
 }
 
 val stagePdfium by tasks.registering(Sync::class) {
-    listOf("arm64-v8a", "x86_64").forEach { abi ->
+    listOf("arm64-v8a").forEach { abi ->
         from(rootDir.resolve("third_party/pdfium/$abi/lib/libpdfium.so")) { into(abi) }
     }
     into(layout.buildDirectory.dir("pdfium-jnilibs"))

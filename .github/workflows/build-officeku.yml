@@ -1,0 +1,141 @@
+name: Build OfficeKu
+
+# Workflow build untuk arsip sumber OfficeKu (bukan workflow pages bawaan).
+# Signing dibaca basis dari signing/keystore.properties di luar arsip.
+# Tanpa file itu basis jatuh ke debug key, jadi workflow ini wajib
+# membuat file signing dari secrets dan menolak APK debug.
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Pilihan runner"
+        type: choice
+        options:
+          - self-hosted
+          - github
+        default: github
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner == 'github' && 'ubuntu-latest' || fromJSON('["self-hosted","linux","android"]') }}
+    timeout-minutes: 360
+    steps:
+      - name: Ambil kode sumber
+        uses: actions/checkout@v4
+
+      - name: Siapkan Java (runner GitHub)
+        if: inputs.runner == 'github'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Siapkan Android SDK (runner GitHub)
+        if: inputs.runner == 'github'
+        uses: android-actions/setup-android@v3
+
+      - name: Pasang build-tools (runner GitHub)
+        if: inputs.runner == 'github'
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+
+      # Repo fork hanya berisi kode git. third_party/lok dan
+      # third_party/pdfium gitignored, jadi mesin harus dipulihkan
+      # sebelum build, kalau tidak APK tanpa mesin Office/PDF.
+      - name: Ambil PDFium
+        run: |
+          test -f scripts/fetch-pdfium.sh || { echo "GAGAL: scripts/fetch-pdfium.sh tidak ada"; exit 1; }
+          bash scripts/fetch-pdfium.sh
+          test -d third_party/pdfium || { echo "GAGAL: third_party/pdfium kosong sesudah fetch"; exit 1; }
+
+      - name: Pulihkan mesin Office dari APK rilis resmi Libreon
+        run: |
+          curl -fL -o /tmp/Libreon-1.1.2-arm64-v8a.apk \
+            https://github.com/jainiakhil/Libreon/releases/download/v1.1.2/Libreon-1.1.2-arm64-v8a.apk
+          echo "52ef3f7630aa4659486a4760575342af32e9711d284980442ed046abd1b4e943  /tmp/Libreon-1.1.2-arm64-v8a.apk" | sha256sum -c - || {
+            echo "GAGAL: checksum APK rilis Libreon tidak cocok, berhenti"
+            exit 1
+          }
+          mkdir -p third_party/lok/jniLibs/arm64-v8a third_party/lok/assets
+          unzip -o -j /tmp/Libreon-1.1.2-arm64-v8a.apk 'lib/arm64-v8a/*.so' \
+            -d third_party/lok/jniLibs/arm64-v8a
+          unzip -o /tmp/Libreon-1.1.2-arm64-v8a.apk 'assets/dist/*' \
+            -d third_party/lok
+          test -n "$(ls third_party/lok/jniLibs/arm64-v8a/*.so 2>/dev/null)" || {
+            echo "GAGAL: hasil ekstrak .so mesin Office kosong"; exit 1; }
+          test -d third_party/lok/assets/dist || {
+            echo "GAGAL: assets/dist mesin Office kosong"; exit 1; }
+          ls third_party/lok/jniLibs/arm64-v8a | tee build-mesin-office.txt
+          du -sh third_party/lok third_party/pdfium | tee -a build-mesin-office.txt
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: officeku-gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            officeku-gradle-${{ runner.os }}-
+
+      - name: Buat signing dari secrets
+        env:
+          OFFICEKU_KEYSTORE_BASE64: ${{ secrets.OFFICEKU_KEYSTORE_BASE64 }}
+          OFFICEKU_KEYSTORE_PASSWORD: ${{ secrets.OFFICEKU_KEYSTORE_PASSWORD }}
+          OFFICEKU_KEY_ALIAS: ${{ secrets.OFFICEKU_KEY_ALIAS }}
+          OFFICEKU_KEY_PASSWORD: ${{ secrets.OFFICEKU_KEY_PASSWORD }}
+        run: |
+          for v in OFFICEKU_KEYSTORE_BASE64 OFFICEKU_KEYSTORE_PASSWORD OFFICEKU_KEY_ALIAS OFFICEKU_KEY_PASSWORD; do
+            test -n "${!v}" || { echo "Secret $v kosong, build berhenti. APK debug tidak boleh jadi final."; exit 1; }
+          done
+          mkdir -p signing
+          printf '%s' "$OFFICEKU_KEYSTORE_BASE64" | base64 --decode > signing/release.jks
+          chmod 600 signing/release.jks
+          {
+            echo "storeFile=signing/release.jks"
+            echo "storePassword=$OFFICEKU_KEYSTORE_PASSWORD"
+            echo "keyAlias=$OFFICEKU_KEY_ALIAS"
+            echo "keyPassword=$OFFICEKU_KEY_PASSWORD"
+          } > signing/keystore.properties
+          chmod 600 signing/keystore.properties
+
+      - name: Build APK arm64 release
+        run: ./gradlew assembleArm64-v8aRelease
+
+      - name: Verifikasi APK, tolak debug, catat bukti
+        run: |
+          echo "Semua APK:" | tee build-semua-apk.txt
+          find app/build/outputs/apk -name '*.apk' | sort | tee -a build-semua-apk.txt
+          APK=$(find app/build/outputs/apk -name '*arm64*release*.apk' | sort | head -n 1)
+          test -n "$APK" || { echo "APK arm64 release tidak ditemukan"; exit 1; }
+          echo "APK dipilih: $APK" | tee build-apk-dipilih.txt
+          ls -lh "$APK" | tee build-ukuran-apk.txt
+          sha256sum "$APK" | tee build-apk-sha256.txt
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          test -n "$SDK_ROOT" || { echo "GAGAL: ANDROID_HOME dan ANDROID_SDK_ROOT dua-duanya kosong"; exit 1; }
+          APKSIGNER=$(find "$SDK_ROOT/build-tools" -name apksigner -type f | sort | tail -n 1)
+          test -n "$APKSIGNER" || { echo "GAGAL: apksigner tidak ditemukan di $SDK_ROOT/build-tools"; exit 1; }
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee build-sidik-jari-kunci.txt
+          if grep -qi 'Android Debug' build-sidik-jari-kunci.txt; then
+            echo "GAGAL: APK bertanda tangan debug"
+            exit 1
+          fi
+          AAPT=$(find "$SDK_ROOT/build-tools" -name aapt -type f | sort | tail -n 1)
+          test -n "$AAPT" || { echo "GAGAL: aapt tidak ditemukan di $SDK_ROOT/build-tools"; exit 1; }
+          "$AAPT" dump badging "$APK" | head -n 5 | tee build-badging.txt
+          git rev-parse HEAD > build-commit.txt || true
+          echo "Versi sumber: 1.1.2 versionCode 15 (bawaan basis, catat di laporan)" > build-versi.txt
+
+      - name: Hapus signing sementara
+        if: always()
+        run: rm -rf signing
+
+      - name: Simpan APK dan bukti build
+        uses: actions/upload-artifact@v4
+        with:
+          name: officeku-apk
+          path: |
+            app/build/outputs/apk/**/release/*.apk
+            build-*.txt
+          if-no-files-found: error

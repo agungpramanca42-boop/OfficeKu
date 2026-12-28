@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import dev.offlineoffice.app.R
 import dev.offlineoffice.app.tabs.OpenOrigin
 import dev.offlineoffice.app.tabs.TabManager
+import com.oryn.dokumenku.scan.TombolScanOfficeKu
 import kotlinx.coroutines.launch
 
 /** Landing screen: open a file, jump back into open tabs, recents and recently closed. */
@@ -90,12 +91,25 @@ fun HomeScreen(tabs: TabManager, onOpen: () -> Unit, onNew: () -> Unit, onSelect
             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
                 Button(onClick = onOpen) {
                     Icon(Icons.Outlined.FolderOpen, null)
-                    Text("  Open a document")
+                    Text("  Buka dokumen")
                 }
                 OutlinedButton(onClick = onNew) {
                     Icon(Icons.AutoMirrored.Outlined.NoteAdd, null)
-                    Text("  New")
+                    Text("  Baru")
                 }
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.Center) {
+                TombolScanOfficeKu(
+                    simpanJpegPerHalaman = false,
+                    onHasilScan = { pdfUri, jumlah ->
+                        scope.launch {
+                            runCatching { tabs.open(pdfUri, OpenOrigin.PICKER, "application/pdf") }
+                                .onSuccess { onMessage("Hasil scan $jumlah halaman tersimpan di Download/OfficeKu") }
+                                .onFailure { onMessage("Hasil scan tersimpan di Download/OfficeKu, tapi gagal dibuka: ${it.message}") }
+                        }
+                    },
+                    onPesan = onMessage,
+                )
             }
         }
         if (hasAnyFiles) {
@@ -166,7 +180,7 @@ fun HomeScreen(tabs: TabManager, onOpen: () -> Unit, onNew: () -> Unit, onSelect
                             val hasCopy = remember(recent.uri, recent.lastOpenedAt) { !recent.reopenable && tabs.hasRecentCopy(recent.uri) }
                             val note = when {
                                 recent.reopenable -> ""
-                                hasCopy -> " · opens Libreon's copy"
+                                hasCopy -> " · membuka salinan OfficeKu"
                                 else -> " · re-pick to open"
                             }
                             Text(size + time + note)
@@ -203,7 +217,7 @@ private fun reportReopen(result: TabManager.Reopened, name: String, onMessage: (
     when (result) {
         TabManager.Reopened.ORIGINAL -> Unit
         TabManager.Reopened.COPY -> onMessage(
-            "Opened Libreon's copy of $name. Saving will ask where to save it.",
+            "Membuka salinan OfficeKu dari $name. Saat menyimpan akan ditanya lokasinya.",
         )
         TabManager.Reopened.UNAVAILABLE -> onMessage("Pick $name again with Open to reopen it")
     }
@@ -229,9 +243,9 @@ private fun LogoFooter(showIntro: Boolean) {
         )
         Text(
             if (showIntro) {
-                "Word, Excel, PowerPoint, PDF, Apple Pages, Numbers and Keynote, and text files open here. Everything stays on this device."
+                "Word, Excel, PowerPoint, PDF, dan scan dokumen dalam satu aplikasi. Edit PDF tanpa bayar."
             } else {
-                "No ads, no accounts, no internet. Everything stays on this device."
+                "Satu aplikasi untuk semua dokumenmu."
             },
             Modifier.padding(top = 12.dp),
             style = MaterialTheme.typography.bodyMedium,

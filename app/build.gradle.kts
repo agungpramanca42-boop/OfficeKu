@@ -12,7 +12,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.libreon.app"
+        applicationId = "com.oryn.dokumenku"
         minSdk = 31
         targetSdk = 36
         versionCode = 15
@@ -49,7 +49,7 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "x86_64")
+            include("arm64-v8a")
             isUniversalApk = false
         }
     }
@@ -67,6 +67,7 @@ android {
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
 dependencies {
+    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
     implementation(project(":engine-pdf"))
     implementation(project(":engine-office"))
     implementation(libs.androidx.core.ktx)

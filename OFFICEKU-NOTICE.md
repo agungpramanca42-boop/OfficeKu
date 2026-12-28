@@ -1,0 +1,17 @@
+# OfficeKu
+
+OfficeKu is a fork of Libreon (GPL-3.0-or-later, see LICENSE), rebranded
+with package `com.oryn.dokumenku`, an ML Kit document-scan module, and
+outputs in `Download/OfficeKu`.
+
+The LibreOffice/Collabora engine binaries in `third_party/lok/` were taken
+from the official Libreon 1.1.2 arm64-v8a release APK (SHA-256 verified
+against the release SHA256SUMS) instead of being recompiled from engine
+source. The corresponding application source is this tree; engine source is
+LibreOffice/Collabora Online (MPL-2.0). PDFium is the pinned prebuilt
+chromium/8100 build (see `scripts/fetch-pdfium.sh`).
+
+This build is for Ziggy QC. It is signed with a provisional QC-only key
+unless Ziggy/Oryn confirm it as the final key; the final keystore must be
+the same for the local build and the CI path so overwrite installs keep
+working.
