@@ -99,7 +99,8 @@ jobs:
           chmod 600 signing/keystore.properties
 
       - name: Build APK arm64 release
-        run: ./gradlew assembleArm64-v8aRelease
+        run: chmod +x gradlew
+          ./gradlew assembleArm64-v8aRelease
 
       - name: Verifikasi APK, tolak debug, catat bukti
         run: |
