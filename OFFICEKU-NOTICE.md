@@ -2,7 +2,11 @@
 
 OfficeKu is a fork of Libreon (GPL-3.0-or-later, see LICENSE), rebranded
 with package `com.oryn.dokumenku`, an ML Kit document-scan module, and
-outputs in `Download/OfficeKu`. Version 1.2.0 adds an "Edit teks asli" mode
+outputs in `Download/OfficeKu`. Version 1.2.1 guards that mode against many-page PDFs that stop the
+engine on a phone (page-range editing, Indonesian crash screen with a
+capped retry and clear exits) and replaces the upstream fox launcher icon
+and in-app logo with an OfficeKu document/K icon (see
+LAPORAN-FIX-RELOAD.md). Version 1.2.0 adds an "Edit teks asli" mode
 that opens a PDF in the LibreOffice Draw engine so its original text can be
 edited; it always saves a new copy to `Download/OfficeKu` and never
 overwrites the original (see LAPORAN-EDIT-TEKS-ASLI.md).

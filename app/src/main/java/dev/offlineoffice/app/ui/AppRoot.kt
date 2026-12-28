@@ -62,6 +62,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -131,6 +132,10 @@ fun AppRoot(
     var conflictTab by remember { mutableStateOf<TabEntity?>(null) }
     var saveAsNewTab by remember { mutableStateOf<TabEntity?>(null) }
     var wordCount by remember { mutableStateOf<WordCountRequest?>(null) }
+    // OfficeKu: "Edit teks asli" entry (page-count check + range choice) and the
+    // per-tab crash-retry count, so Reload can never loop forever.
+    var pdfTextEditFor by remember { mutableStateOf<TabEntity?>(null) }
+    val reloadAttempts = remember { mutableStateMapOf<String, Int>() }
 
     // A document opened (or switched to) while Home is showing comes to the front.
     LaunchedEffect(activeId) { showHome = false }
@@ -301,19 +306,69 @@ fun AppRoot(
                                         DocumentHost(
                                             state.session,
                                             onSave = { if (active.dirty) save(active) },
-                                            onReload = { tabs.reload(active.id) },
-                                            onEditPdfText = {
-                                                scope.launch {
-                                                    runCatching { tabs.openPdfTextEdit(Uri.parse(active.uri)) }
-                                                        .onFailure { onMessage("Gagal membuka mode edit teks asli: ${it.message}") }
+                                            onReload = {
+                                                reloadAttempts[active.id] =
+                                                    (reloadAttempts[active.id] ?: 0) + 1
+                                                tabs.reload(active.id)
+                                            },
+                                            onEditPdfText = { pdfTextEditFor = active },
+                                            reloadAttempts = reloadAttempts[active.id] ?: 0,
+                                            onGoHome = { showHome = true },
+                                            onCloseTab = { tabs.close(active.id) },
+                                            onOpenAnnotation = if (active.kind == DocumentKind.PDF_TEXT_EDIT) {
+                                                {
+                                                    scope.launch {
+                                                        runCatching {
+                                                            tabs.open(Uri.parse(active.uri), dev.offlineoffice.app.tabs.OpenOrigin.PICKER, "application/pdf")
+                                                        }.onFailure {
+                                                            onMessage("Gagal membuka mode anotasi: ${it.message}")
+                                                        }
+                                                    }
                                                 }
+                                            } else {
+                                                null
                                             },
                                         )
                                     }
                                 }
                             }
                         }
-                        is SessionState.Failed -> CenteredMessage("Could not open ${active.displayName}\n${state.message}")
+                        is SessionState.Failed -> Column(
+                            Modifier.fillMaxSize().padding(24.dp),
+                            verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                "Dokumen ini tidak bisa dibuka: ${active.displayName}",
+                                style = MaterialTheme.typography.bodyLarge,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                            Text(
+                                state.message,
+                                Modifier.padding(top = 8.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                            if (active.kind == DocumentKind.PDF_TEXT_EDIT) {
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            runCatching {
+                                                tabs.open(Uri.parse(active.uri), dev.offlineoffice.app.tabs.OpenOrigin.PICKER, "application/pdf")
+                                            }.onFailure { onMessage("Gagal membuka mode anotasi: ${it.message}") }
+                                        }
+                                    },
+                                    modifier = Modifier.padding(top = 16.dp),
+                                ) { Text("Buka mode anotasi (ringan)") }
+                            }
+                            Row(
+                                Modifier.padding(top = 12.dp),
+                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                            ) {
+                                TextButton(onClick = { showHome = true }) { Text("Kembali ke Home") }
+                                TextButton(onClick = { tabs.close(active.id) }) { Text("Tutup tab ini") }
+                            }
+                        }
                         else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     }
                 }
@@ -321,6 +376,15 @@ fun AppRoot(
         }
     }
 
+    pdfTextEditFor?.let { tab ->
+        PdfTextEditEntryDialog(
+            tabs = tabs,
+            uri = Uri.parse(tab.uri),
+            onDismiss = { pdfTextEditFor = null },
+            onMessage = onMessage,
+            onOpenAnnotation = { select(tab.id) },
+        )
+    }
     if (fullScreen) {
         // A popup is its own window, so it stays above an Office page's surface.
         Popup(alignment = Alignment.TopEnd, offset = IntOffset(0, 0)) {
@@ -585,7 +649,7 @@ private fun FullScreenEffect(fullScreen: Boolean) {
 @Composable
 private fun HomeTitle() {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Image(painterResource(R.drawable.libreon_logo), null, Modifier.size(36.dp))
+        Image(painterResource(R.drawable.officeku_logo), null, Modifier.size(36.dp))
         Column(Modifier.padding(start = 10.dp)) {
             Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge)
             Text(

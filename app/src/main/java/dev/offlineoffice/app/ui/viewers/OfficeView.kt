@@ -4,10 +4,12 @@ package dev.offlineoffice.app.ui.viewers
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.widget.FrameLayout
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -52,6 +54,7 @@ import androidx.core.view.children
 import androidx.core.view.isVisible
 import dev.offlineoffice.app.OfficeApp
 import dev.offlineoffice.app.doc.DocumentKind
+import dev.offlineoffice.app.doc.PdfTextEditGuard
 import dev.offlineoffice.app.session.OfficeSession
 import dev.offlineoffice.app.ui.LocalDarkTheme
 import dev.offlineoffice.app.ui.LocalFullScreen
@@ -61,7 +64,16 @@ import kotlinx.coroutines.delay
 
 /** The engine's page for an Office document, drawn by the engine process into a surface of ours. */
 @Composable
-fun OfficeView(session: OfficeSession, onSave: () -> Unit, onReload: () -> Unit) {
+fun OfficeView(
+    session: OfficeSession,
+    onSave: () -> Unit,
+    onReload: () -> Unit,
+    /** OfficeKu crash exits: no Reload loop, always a clear way out. */
+    reloadAttempts: Int = 0,
+    onGoHome: () -> Unit = {},
+    onCloseTab: () -> Unit = {},
+    onOpenAnnotation: (() -> Unit)? = null,
+) {
     val document = session.document
     val state by document.state.collectAsState()
     val wordCount by document.wordCount.collectAsState()
@@ -183,14 +195,68 @@ fun OfficeView(session: OfficeSession, onSave: () -> Unit, onReload: () -> Unit)
                 modifier = Modifier.fillMaxSize(),
             )
             when (val s = state) {
-                OfficeClient.State.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                OfficeClient.State.Loading -> Box(
+                    Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+                    contentAlignment = Alignment.Center,
+                ) { CircularProgressIndicator() }
                 is OfficeClient.State.Failed -> Column(
-                    Modifier.fillMaxSize().padding(24.dp),
+                    Modifier.fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                        .padding(24.dp),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text(s.message, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
-                    Button(onClick = onReload, modifier = Modifier.padding(top = 16.dp)) { Text("Reload") }
+                    // OfficeKu: Indonesian message + clear exits. "Coba lagi" is capped
+                    // (PdfTextEditGuard.MAX_RELOADS) so a document the engine cannot
+                    // import never traps the user in a Reload loop on a black screen.
+                    Text(
+                        if (session.kind == DocumentKind.PDF_TEXT_EDIT) {
+                            "Mesin edit teks asli berhenti saat membuka PDF ini. " +
+                                "PDF-nya mungkin terlalu banyak halaman atau isinya " +
+                                "(font/gambar/struktur) tidak bisa diimpor mesin di HP ini. " +
+                                "File aslinya tidak diubah."
+                        } else {
+                            "Mesin Office berhenti saat membuka dokumen ini. " +
+                                "File aslinya tidak diubah."
+                        },
+                        style = MaterialTheme.typography.bodyLarge,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.padding(top = 8.dp))
+                    Text(
+                        if (reloadAttempts >= PdfTextEditGuard.MAX_RELOADS) {
+                            "Sudah dicoba ${reloadAttempts}x dan tetap berhenti, jadi tombol " +
+                                "coba lagi dimatikan. Pakai jalan keluar di bawah ini, dan " +
+                                "screenshot layar ini kalau mau dilaporkan."
+                        } else {
+                            "Jangan tekan coba lagi berkali-kali. Kalau tetap berhenti, " +
+                                "pakai mode anotasi atau edit per rentang halaman, dan " +
+                                "screenshot layar ini kalau mau dilaporkan."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                    )
+                    if (reloadAttempts < PdfTextEditGuard.MAX_RELOADS) {
+                        Button(onClick = onReload, modifier = Modifier.padding(top = 16.dp)) {
+                            Text("Coba lagi (${reloadAttempts + 1}/${PdfTextEditGuard.MAX_RELOADS})")
+                        }
+                    }
+                    onOpenAnnotation?.let { openAnnotation ->
+                        Button(onClick = openAnnotation, modifier = Modifier.padding(top = 12.dp)) {
+                            Text("Buka mode anotasi (ringan)")
+                        }
+                    }
+                    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        TextButton(onClick = onGoHome) { Text("Kembali ke Home") }
+                        TextButton(onClick = onCloseTab) { Text("Tutup tab ini") }
+                    }
+                    Spacer(Modifier.padding(top = 16.dp))
+                    Text(
+                        "Detail teknis: ${s.message}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
                 }
                 OfficeClient.State.Ready -> Unit
             }

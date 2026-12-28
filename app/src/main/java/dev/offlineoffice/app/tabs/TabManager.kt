@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.util.Log
 import dev.offlineoffice.app.data.AppDatabase
@@ -14,6 +15,9 @@ import dev.offlineoffice.app.data.TabEntity
 import dev.offlineoffice.app.doc.DocumentKind
 import dev.offlineoffice.app.doc.ExternalChangeException
 import dev.offlineoffice.app.doc.FileAccess
+import dev.offlineoffice.app.doc.PdfTextEditGuard
+import dev.offlineoffice.pdf.PdfDocument
+import dev.offlineoffice.pdf.PdfOpenException
 import dev.offlineoffice.app.session.DocumentSession
 import dev.offlineoffice.app.session.OfficeSession
 import dev.offlineoffice.app.session.PdfExport
@@ -171,19 +175,66 @@ class TabManager(
      * Download/OfficeKu. Layout may shift in Draw (fonts, spacing), which the UI warns about
      * before calling this.
      */
-    suspend fun openPdfTextEdit(uri: Uri): String? {
-        val tabId = mutex.withLock {
-            _tabs.value.firstOrNull { it.uri == uri.toString() && it.kind == DocumentKind.PDF_TEXT_EDIT }
-                ?.let { return@withLock it.id }
-            val meta = files.meta(uri)
-            require(meta.displayName.endsWith(".pdf", ignoreCase = true) || meta.mimeType == "application/pdf") {
-                "Edit teks asli hanya untuk file PDF: ${meta.displayName}"
+    /**
+     * Counts a PDF's pages/size with the light PDFium engine (never Draw) so the UI can
+     * warn before a heavy PDF reaches the Office engine. Throws an Indonesian message
+     * for password-protected or unreadable PDFs instead of failing silently.
+     */
+    suspend fun assessPdfTextEdit(uri: Uri): PdfTextEditGuard.Assessment = withContext(Dispatchers.IO) {
+        val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+            ?: throw IOException("File PDF tidak bisa dibaca. Coba pilih file-nya lagi.")
+        pfd.use { descriptor ->
+            val document = try {
+                PdfDocument.open(descriptor)
+            } catch (e: PdfOpenException) {
+                throw IOException(
+                    if (e.needsPassword) {
+                        "PDF ini terkunci password, jadi teks aslinya tidak bisa diedit. " +
+                            "Buka dulu di mode anotasi dan masukkan password-nya di sana."
+                    } else {
+                        "PDF ini tidak bisa dibaca (mungkin rusak). File asli tidak diubah."
+                    },
+                    e,
+                )
             }
+            document.use { PdfTextEditGuard.assess(it.pageCount, descriptor.statSize) }
+        }
+    }
+
+    /**
+     * Opens [uri] in Draw. With [pageRange] (1-based, inclusive, at most
+     * [PdfTextEditGuard.MAX_PAGES] pages) only that range is extracted to the private
+     * working copy, so a many-page PDF never reaches Draw whole — that is what stopped
+     * the engine (black screen, Reload loop) on a 24-page PDF in 1.2.0. Without a range,
+     * a heavy PDF is refused here too, as a second line of defence behind the UI dialog.
+     */
+    suspend fun openPdfTextEdit(uri: Uri, pageRange: IntRange? = null): String? {
+        val meta = files.meta(uri)
+        require(meta.displayName.endsWith(".pdf", ignoreCase = true) || meta.mimeType == "application/pdf") {
+            "Edit teks asli hanya untuk file PDF: ${meta.displayName}"
+        }
+        val displayName = if (pageRange == null) {
+            meta.displayName
+        } else {
+            meta.displayName.substringBeforeLast('.') +
+                " hal-${pageRange.first}-${pageRange.last}.pdf"
+        }
+        val tabId = mutex.withLock {
+            _tabs.value.firstOrNull {
+                it.uri == uri.toString() && it.kind == DocumentKind.PDF_TEXT_EDIT &&
+                    it.displayName == displayName
+            }?.let { return@withLock it.id }
             val id = UUID.randomUUID().toString()
-            val working = files.copyToPrivate(uri, id, meta.displayName)
+            val copied = files.copyToPrivate(uri, id, displayName)
+            val working = try {
+                preparePdfTextEditCopy(copied, pageRange)
+            } catch (e: Exception) {
+                files.deleteWorkingDir(id)
+                throw e
+            }
             val now = System.currentTimeMillis()
             val tab = TabEntity(
-                id = id, uri = uri.toString(), displayName = meta.displayName,
+                id = id, uri = uri.toString(), displayName = displayName,
                 kind = DocumentKind.PDF_TEXT_EDIT, mimeType = "application/pdf",
                 grant = GrantType.PRIVATE_COPY, workingCopyPath = working.path,
                 position = (_tabs.value.maxOfOrNull { it.position } ?: -1) + 1,
@@ -197,6 +248,51 @@ class TabManager(
         activate(tabId)
         return tabId
     }
+
+    /**
+     * Validates a private PDF copy against [PdfTextEditGuard] and, for [pageRange],
+     * replaces it with just those pages. Returns the file Draw may open.
+     */
+    private suspend fun preparePdfTextEditCopy(copy: File, pageRange: IntRange?): File =
+        withContext(Dispatchers.IO) {
+            val assessment = ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfDocument.open(pfd).use { PdfTextEditGuard.assess(it.pageCount, copy.length()) }
+            }
+            if (pageRange == null) {
+                if (assessment.level == PdfTextEditGuard.Level.TOO_HEAVY) {
+                    throw IOException(PdfTextEditGuard.refusedMessage(assessment))
+                }
+                return@withContext copy
+            }
+            require(pageRange.first >= 1 && pageRange.last <= assessment.pageCount) {
+                "Rentang halaman ${pageRange.first}-${pageRange.last} di luar isi PDF " +
+                    "(${assessment.pageCount} halaman)."
+            }
+            require(pageRange.count() <= PdfTextEditGuard.MAX_PAGES) {
+                "Sekali edit maksimal ${PdfTextEditGuard.MAX_PAGES} halaman."
+            }
+            val subset = File(copy.parentFile, "hal-${pageRange.first}-${pageRange.last}.pdf")
+            ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfDocument.open(pfd).use { document ->
+                    document.extractPages((pageRange.first - 1 until pageRange.last).toList(), subset)
+                }
+            }
+            if (subset.length() == 0L) {
+                subset.delete()
+                throw IOException("Gagal mengambil halaman ${pageRange.first}-${pageRange.last}. File asli tidak diubah.")
+            }
+            if (subset.length() > PdfTextEditGuard.MAX_RANGE_BYTES) {
+                val mb = subset.length() / (1024 * 1024)
+                subset.delete()
+                throw IOException(
+                    "Halaman ${pageRange.first}-${pageRange.last} saja sudah $mb MB, terlalu berat " +
+                        "untuk edit teks asli di HP. Pilih rentang yang lebih sedikit halamannya, " +
+                        "atau pakai mode anotasi. File asli tidak diubah.",
+                )
+            }
+            copy.delete()
+            subset
+        }
 
     /**
      * Saves an "Edit teks asli" tab as a NEW PDF copy in Download/OfficeKu
@@ -423,8 +519,11 @@ class TabManager(
         val uri = Uri.parse(closed.uri)
         // An "Edit teks asli" tab reopens in Draw mode again, not annotation mode.
         if (closed.kind == DocumentKind.PDF_TEXT_EDIT && (files.hasPersistedGrant(uri) || canRead(uri))) {
+            // A range tab ("… hal-1-10.pdf") reopens with the same range, never whole.
+            val range = Regex(""" hal-(\d+)-(\d+)\.pdf$""").find(closed.displayName)
+                ?.let { it.groupValues[1].toInt()..it.groupValues[2].toInt() }
             db.tabs().delete(closed.id)
-            openPdfTextEdit(uri)
+            openPdfTextEdit(uri, range)
             return Reopened.ORIGINAL
         }
         if (!files.hasPersistedGrant(uri)) {
@@ -561,6 +660,18 @@ class TabManager(
         val session = createSession(tab)
         try {
             val file = sourceFileFor(tab)
+            if (tab.kind == DocumentKind.PDF_TEXT_EDIT) {
+                // Last line of defence (e.g. a heavy tab restored from before this fix):
+                // never hand Draw a whole many-page PDF; it stops the engine process.
+                val assessment = withContext(Dispatchers.IO) {
+                    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                        PdfDocument.open(pfd).use { PdfTextEditGuard.assess(it.pageCount, file.length()) }
+                    }
+                }
+                if (assessment.level == PdfTextEditGuard.Level.TOO_HEAVY) {
+                    throw IOException(PdfTextEditGuard.refusedMessage(assessment))
+                }
+            }
             session.load(file, tab.viewState)
             _sessions.update { it + (tab.id to SessionState.Ready(session)) }
             watchDirty(tab.id, session)

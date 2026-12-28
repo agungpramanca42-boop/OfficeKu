@@ -89,7 +89,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.offlineoffice.app.session.PdfSession
 import dev.offlineoffice.app.ui.LocalFullScreen
-import dev.offlineoffice.app.ui.PdfTextEditWarningDialog
 import dev.offlineoffice.app.ui.openExternalLink
 import dev.offlineoffice.app.text.WordCounter
 import dev.offlineoffice.pdf.AnnotType
@@ -126,7 +125,6 @@ fun PdfViewer(session: PdfSession, onEditPdfText: () -> Unit = {}) {
     state.actualScale = LocalDensity.current.density * 160f / 72f
     var showThumbnails by remember { mutableStateOf(false) }
     var showSignatures by remember { mutableStateOf(false) }
-    var showEditTextWarning by remember { mutableStateOf(false) }
 
     LaunchedEffect(listState) {
         snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
@@ -160,7 +158,7 @@ fun PdfViewer(session: PdfSession, onEditPdfText: () -> Unit = {}) {
                 state = state,
                 onThumbnails = { state.commitEdit(); state.finishDrawing(); showThumbnails = true },
                 onSign = { state.commitEdit(); state.finishDrawing(); state.signatureTarget = null; showSignatures = true },
-                onEditText = { state.commitEdit(); state.finishDrawing(); showEditTextWarning = true },
+                onEditText = { state.commitEdit(); state.finishDrawing(); onEditPdfText() },
             )
         }
         if (session.formType == FormType.XFA_FULL) {
@@ -251,12 +249,6 @@ fun PdfViewer(session: PdfSession, onEditPdfText: () -> Unit = {}) {
     }
     state.noteDraft?.let { NoteDialog(onAdd = state::addNote, onDismiss = { state.noteDraft = null }) }
     state.pendingLink?.let { LinkDialog(it, onDismiss = { state.pendingLink = null }) }
-    if (showEditTextWarning) {
-        PdfTextEditWarningDialog(
-            onConfirm = { showEditTextWarning = false; onEditPdfText() },
-            onDismiss = { showEditTextWarning = false },
-        )
-    }
     if (showSignatures) {
         SignatureSheet(
             onDismiss = { showSignatures = false; state.signatureTarget = null },

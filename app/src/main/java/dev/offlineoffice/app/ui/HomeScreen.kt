@@ -226,15 +226,17 @@ fun HomeScreen(tabs: TabManager, onOpen: () -> Unit, onNew: () -> Unit, onSelect
         }
     }
     pdfTextEditUri?.let { uri ->
-        PdfTextEditWarningDialog(
-            onConfirm = {
-                pdfTextEditUri = null
+        PdfTextEditEntryDialog(
+            tabs = tabs,
+            uri = uri,
+            onDismiss = { pdfTextEditUri = null },
+            onMessage = onMessage,
+            onOpenAnnotation = {
                 scope.launch {
-                    runCatching { tabs.openPdfTextEdit(uri) }
-                        .onFailure { onMessage("Gagal membuka mode edit teks asli: ${it.message}") }
+                    runCatching { tabs.open(uri, OpenOrigin.PICKER, "application/pdf") }
+                        .onFailure { onMessage("Gagal membuka mode anotasi: ${it.message}") }
                 }
             },
-            onDismiss = { pdfTextEditUri = null },
         )
     }
 }
@@ -256,7 +258,7 @@ private fun LogoFooter(showIntro: Boolean) {
         Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 40.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Image(painterResource(R.drawable.libreon_logo), contentDescription = null, modifier = Modifier.size(180.dp))
+        Image(painterResource(R.drawable.officeku_logo), contentDescription = null, modifier = Modifier.size(180.dp))
         Text(
             stringResource(R.string.app_name),
             Modifier.padding(top = 16.dp),

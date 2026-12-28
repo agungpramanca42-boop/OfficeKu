@@ -124,14 +124,14 @@ fun SettingsScreen(settings: Settings, onLicenses: () -> Unit, onDismiss: () -> 
                         Toast.makeText(context, "Tips will show again", Toast.LENGTH_SHORT).show()
                     },
                     headlineContent = { Text("Show all tips again") },
-                    supportingContent = { Text("The tips shown the first few times you use Libreon, such as how to select text while editing") },
+                    supportingContent = { Text("The tips shown the first few times you use OfficeKu, such as how to select text while editing") },
                     leadingContent = { Icon(Icons.Outlined.Lightbulb, null) },
                 )
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 SectionTitle("About")
                 ListItem(
                     headlineContent = { Text("${stringResource(R.string.app_name)} $version") },
-                    supportingContent = { Text("${stringResource(R.string.app_tagline)}. Fully offline: no internet permission, no accounts, no analytics.") },
+                    supportingContent = { Text("${stringResource(R.string.app_tagline)}. Fully offline: no internet permission, no accounts, no analytics. Based on the open-source Libreon app and the LibreOffice engine; see Open-source licenses.") },
                 )
                 ListItem(
                     modifier = Modifier.selectable(selected = false, role = Role.Button, onClick = onLicenses),
@@ -140,25 +140,20 @@ fun SettingsScreen(settings: Settings, onLicenses: () -> Unit, onDismiss: () -> 
                 ListItem(
                     modifier = Modifier.selectable(selected = false, role = Role.Button) { openInBrowser(context, ISSUES_URL) },
                     headlineContent = { Text("Report a problem or suggest a feature") },
-                    supportingContent = { Text("Opens Libreon on GitHub in your browser") },
+                    supportingContent = { Text("Opens the upstream Libreon project on GitHub in your browser") },
                     leadingContent = { Icon(Icons.Outlined.BugReport, null) },
                 )
-                CoffeeBanner(onClick = { openInBrowser(context, COFFEE_URL) })
-                var fox by remember { mutableStateOf(false) }
                 Image(
-                    painterResource(R.drawable.libreon_logo),
+                    painterResource(R.drawable.officeku_logo),
                     contentDescription = null,
-                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp, bottom = 32.dp).size(120.dp)
-                        .foxTaps { fox = true },
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp, bottom = 32.dp).size(120.dp),
                 )
-                if (fox) FlyingFox(onDone = { fox = false })
             }
         }
     }
 }
 
 private const val ISSUES_URL = "https://github.com/jainiakhil/Libreon/issues"
-private const val COFFEE_URL = "https://buymeacoffee.com/jainiakhil"
 
 /**
  * Hands a web link to the browser. Libreon has no internet permission and never loads
@@ -169,30 +164,6 @@ private fun openInBrowser(context: Context, url: String) {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
     } catch (e: ActivityNotFoundException) {
         Toast.makeText(context, "No browser found to open $url", Toast.LENGTH_LONG).show()
-    }
-}
-
-/** The one place the app asks for support: a tip jar at the very end of Settings. */
-@Composable
-private fun CoffeeBanner(onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth().padding(16.dp),
-        shape = MaterialTheme.shapes.large,
-        color = Color(0xFFFFDD00),
-        contentColor = Color(0xFF1E1E1E),
-    ) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.LocalCafe, null, Modifier.size(36.dp))
-            Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
-                Text("Enjoying Libreon?", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "It's free, with no ads or subscriptions. If it helps you, you can buy me a coffee.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-            Icon(Icons.AutoMirrored.Outlined.OpenInNew, "Opens in your browser", Modifier.size(20.dp))
-        }
     }
 }
 
