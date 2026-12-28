@@ -35,8 +35,8 @@ jobs:
       - name: Pasang build-tools (runner GitHub)
         if: inputs.runner == 'github'
         run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
 
       # Repo fork hanya berisi kode git. third_party/lok dan
       # third_party/pdfium gitignored, jadi mesin harus dipulihkan
