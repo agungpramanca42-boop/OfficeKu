@@ -22,6 +22,9 @@ data class PdfTextBlock(
     val rect: PageRect,
     val rects: List<PageRect>,
     val lineCount: Int,
+    /** Original weight/style from the PDF font name (1.5.2); null when unknown. */
+    val bold: Boolean? = null,
+    val italic: Boolean? = null,
 ) {
     /** Approximate original font size in points, from the first line's height. */
     val fontPt: Float get() = (rects.firstOrNull()?.height ?: rect.height) * 0.85f
@@ -202,4 +205,79 @@ object PdfTextBlocks {
     fun prepare(text: String): String =
         text.split("\n").map { it.trimEnd() }.dropWhile { it.isBlank() }
             .dropLastWhile { it.isBlank() }.joinToString("\n")
+}
+
+/**
+ * Replacement-font choice for direct text edit (1.5.2).
+ *
+ * Why: the Rapor signature name is GilliusADF-Bold, but that subset cannot
+ * encode many new letters (no B/b/digits), so edits fell back to
+ * Helvetica-Bold at 110% horizontal scaling — visibly much bolder and wider
+ * than the original, and the Format toggle (starting from "unknown") first
+ * tap turned bold ON when Oryn wanted it off. The page's own sibling font
+ * (GilliusADF-Regular) encodes almost everything and matches the NIP line
+ * below, so same-family fonts win over Helvetica, in the desired weight
+ * first. Pure name logic: unit-tested without Android.
+ */
+object PdfFontChoice {
+    /** "DAAAAA+GilliusADF-Bold" -> "GilliusADF-Bold" (subset tag stripped). */
+    fun baseName(name: String): String = name.substringAfter('+').trim()
+
+    fun isBold(name: String): Boolean {
+        val n = baseName(name).lowercase()
+        return listOf("bold", "black", "heavy", "semibold", "demibold", "extrabold")
+            .any { n.contains(it) }
+    }
+
+    fun isItalic(name: String): Boolean {
+        val n = baseName(name).lowercase()
+        return n.contains("italic") || n.contains("oblique")
+    }
+
+    /** Family without weight/style suffix: "GilliusADF-Bold" -> "gilliusadf". */
+    fun family(name: String): String {
+        var n = baseName(name).lowercase()
+        for (suffix in listOf(
+            "-bolditalic", "-boldoblique", "-semibold", "-demibold", "-extrabold",
+            "-bold", "-italic", "-oblique", "-regular", "-book", "-light",
+            "-medium", "-roman", "-normal", "bolditalic", "bold", "italic",
+            "oblique", "regular",
+        )) {
+            if (n.endsWith(suffix)) {
+                n = n.removeSuffix(suffix)
+                break
+            }
+        }
+        return n.trim('-', ' ', ',')
+    }
+
+    /**
+     * Index into [names] of the best replacement font, or -1 for Helvetica.
+     * [encodable] parallels [names]: can that font encode the new text?
+     * Preference: original font itself (only when weight/style unchanged),
+     * same family in the desired weight/style, same family in any weight,
+     * then Helvetica (-1). A forced weight change never reuses the original.
+     */
+    fun choose(
+        names: List<String>,
+        originalName: String,
+        wantBold: Boolean,
+        wantItalic: Boolean,
+        forced: Boolean,
+        encodable: List<Boolean>,
+    ): Int {
+        fun ok(i: Int) = encodable.getOrElse(i) { false }
+        val original = names.indexOfFirst { baseName(it) == baseName(originalName) }
+        if (!forced && original >= 0 && ok(original)) return original
+        val fam = family(originalName)
+        val sameFamily = names.indices.filter { ok(it) && family(names[it]) == fam }
+        sameFamily.firstOrNull { isBold(names[it]) == wantBold && isItalic(names[it]) == wantItalic }
+            ?.let { return it }
+        sameFamily.firstOrNull { isBold(names[it]) == wantBold }?.let { return it }
+        // Same family, other weight: still closer than Helvetica-Bold, and
+        // for the Rapor name this is the Regular sibling that matches the
+        // NIP line instead of an extra-bold fallback.
+        sameFamily.firstOrNull()?.let { return it }
+        return -1
+    }
 }

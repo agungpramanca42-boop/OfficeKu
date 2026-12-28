@@ -96,7 +96,49 @@ object PdfDirectTextEdit {
         val trimmedOps: Int,
         val fontSizePt: Float,
         val usedOriginalFont: Boolean,
+        /** Font the replacement was actually drawn in (QC/diagnosis). */
+        val fontName: String = "",
     )
+
+    /** One character's style on a page, for block weight detection (1.5.2). */
+    class CharStyle(
+        val x: Float,
+        val baselineTop: Float,
+        val width: Float,
+        val fontPt: Float,
+        val bold: Boolean,
+        val italic: Boolean,
+    )
+
+    /**
+     * Weight/style of every character on [pageIndex] of [input], from the
+     * PDF font names. Edit mode uses this so the Format toggle starts at the
+     * block's real weight: in 1.5.1 it started unknown, so the first tap on
+     * Tebal turned bold on when Oryn wanted it off. [input] is not modified.
+     */
+    fun pageCharStyles(input: File, pageIndex: Int): List<CharStyle> {
+        val out = mutableListOf<CharStyle>()
+        PDDocument.load(input).use { doc ->
+            if (doc.isEncrypted || pageIndex !in 0 until doc.numberOfPages) return out
+            val stripper = object : PDFTextStripper() {
+                override fun writeString(text: String, textPositions: List<TextPosition>) {
+                    for (p in textPositions) {
+                        if (p.unicode.isBlank()) continue
+                        val name = p.font?.name.orEmpty()
+                        out += CharStyle(
+                            p.xDirAdj, p.yDirAdj, p.widthDirAdj, p.fontSizeInPt,
+                            PdfFontChoice.isBold(name), PdfFontChoice.isItalic(name),
+                        )
+                    }
+                }
+            }
+            stripper.sortByPosition = true
+            stripper.startPage = pageIndex + 1
+            stripper.endPage = pageIndex + 1
+            stripper.getText(doc)
+        }
+        return out
+    }
 
     private class Ch(
         val unicode: String,
@@ -187,8 +229,12 @@ object PdfDirectTextEdit {
                         "supaya tidak salah sasaran. Pilih lagi kata-katanya.",
                 )
             }
-            val first = target.first()
-            val drawX = target.minOf { it.x }
+            // Replacement origin = first visible glyph's own origin (1.5.2).
+            // The selection rect / leading-space origin shifted the left edge
+            // off the NIP line below on Oryn's phone; the glyph origin is the
+            // exact spot the original text started, baseline included.
+            val first = target.firstOrNull { it.unicode.isNotBlank() } ?: target.first()
+            val drawX = first.x
             val drawBaseline = pageHeight - first.baselineTop
 
             // 2) Rewrite content streams, dropping the selected glyphs.
@@ -226,29 +272,63 @@ object PdfDirectTextEdit {
             val lines = newText.split("\n").map { it.trimEnd() }
                 .dropWhile { it.isBlank() }.dropLastWhile { it.isBlank() }
             var usedOriginal = true
+            var drawFontName = state.matchedFont?.name.orEmpty()
+            var horizScaling = state.matchedHoriz
             val fontSize = (if (state.matchedSize > 0f) state.matchedSize
                 else PdfEditMetrics.fontSizePt(rects.first())) *
                 options.sizeFactor.coerceIn(0.5f, 2.5f)
             if (lines.isNotEmpty()) {
                 val originalName = state.matchedFont?.name.orEmpty()
-                val wantBold = options.bold ?: originalName.contains("Bold")
-                val wantItalic = options.italic ?:
-                    (originalName.contains("Italic") || originalName.contains("Oblique"))
-                var drawFont: PDFont? = state.matchedFont
-                // A forced weight/style change cannot reuse the subset font.
-                if (options.bold != null || options.italic != null) drawFont = null
-                try {
-                    if (drawFont == null) throw IOException("no font")
-                    drawFont.encode(lines.joinToString(""))
-                } catch (e: Exception) {
-                    drawFont = when {
+                val wantBold = options.bold ?: PdfFontChoice.isBold(originalName)
+                val wantItalic = options.italic ?: PdfFontChoice.isItalic(originalName)
+                // Same-family sibling fonts on this page beat Helvetica
+                // (1.5.2): the Rapor name's GilliusADF-Bold subset cannot
+                // encode many new letters, and Helvetica-Bold at the
+                // original 110% horizontal scaling looked auto-bold and
+                // shifted. GilliusADF-Regular encodes the text and matches
+                // the regular NIP line below. Forced weight picks that
+                // weight's sibling first, so the toggle truly takes effect.
+                val pageFonts = mutableListOf<PDFont>()
+                runCatching {
+                    for (name in page.resources.fontNames) {
+                        runCatching { page.resources.getFont(name) }.getOrNull()
+                            ?.let { pageFonts += it }
+                    }
+                }
+                if (state.matchedFont != null &&
+                    pageFonts.none { it.name == state.matchedFont!!.name }
+                ) {
+                    pageFonts += state.matchedFont!!
+                }
+                val joined = lines.joinToString("")
+                val encodable = pageFonts.map { font ->
+                    runCatching { font.encode(joined) }.isSuccess
+                }
+                val chosen = PdfFontChoice.choose(
+                    names = pageFonts.map { it.name.orEmpty() },
+                    originalName = originalName,
+                    wantBold = wantBold,
+                    wantItalic = wantItalic,
+                    forced = options.bold != null || options.italic != null,
+                    encodable = encodable,
+                )
+                val drawFont: PDFont = if (chosen >= 0) {
+                    pageFonts[chosen]
+                } else {
+                    // No same-family font can encode it: Helvetica in the
+                    // desired weight, without the original's horizontal
+                    // stretch (110% made the fallback look extra bold).
+                    horizScaling = 100f
+                    when {
                         wantBold && wantItalic -> PDType1Font.HELVETICA_BOLD_OBLIQUE
                         wantBold -> PDType1Font.HELVETICA_BOLD
                         wantItalic -> PDType1Font.HELVETICA_OBLIQUE
                         else -> PDType1Font.HELVETICA
                     }
-                    usedOriginal = false
                 }
+                drawFontName = drawFont.name.orEmpty()
+                usedOriginal = chosen >= 0 &&
+                    PdfFontChoice.baseName(drawFontName) == PdfFontChoice.baseName(originalName)
                 val fill = options.colorArgb?.let { argb ->
                     floatArrayOf(
                         ((argb shr 16) and 0xFF) / 255f,
@@ -267,7 +347,7 @@ object PdfDirectTextEdit {
                     cs.setNonStrokingColor(fill[0], fill[1], fill[2])
                     cs.beginText()
                     cs.setFont(drawFont, fontSize)
-                    cs.setHorizontalScaling(state.matchedHoriz)
+                    cs.setHorizontalScaling(horizScaling)
                     // dy is display-down, PDF user space is bottom-up: subtract.
                     cs.newLineAtOffset(drawX + options.dx, drawBaseline - options.dy)
                     lines.forEachIndexed { i, line ->
@@ -289,6 +369,7 @@ object PdfDirectTextEdit {
                 trimmedOps = state.trimmedOps,
                 fontSizePt = fontSize,
                 usedOriginalFont = usedOriginal,
+                fontName = drawFontName,
             )
         }
     }
@@ -441,10 +522,15 @@ object PdfDirectTextEdit {
                                 advance += widthText
                             }
                             if (anyOverlap) {
-                                matchedFont = currentFont
-                                matchedSize = fontSize * scaleY
-                                matchedFill = fill.clone()
-                                matchedHoriz = if (scaleY == 0f) 100f else scaleX / scaleY * 100f
+                                // First overlapping op sets the style (1.5.2):
+                                // later ops (neighbouring column/line grazed
+                                // by the rect) must not overwrite weight/size.
+                                if (matchedFont == null) {
+                                    matchedFont = currentFont
+                                    matchedSize = fontSize * scaleY
+                                    matchedFill = fill.clone()
+                                    matchedHoriz = if (scaleY == 0f) 100f else scaleX / scaleY * 100f
+                                }
                                 val killed = kill.count { it }
                                 removedChars += killed
                                 changed = true

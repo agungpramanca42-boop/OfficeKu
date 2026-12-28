@@ -281,7 +281,39 @@ class PdfSession(override val tabId: String) : DocumentSession, SaveAdvice, Docu
             }
             lines += PdfTextBlocks.splitColumns(words)
         }
-        return PdfTextBlocks.group(index, lines)
+        val blocks = PdfTextBlocks.group(index, lines)
+        // Original weight/style per block (1.5.2), so the Format toggle
+        // starts at the block's real weight instead of "unknown" — the
+        // first Tebal tap used to turn bold ON. One PdfBox pass over a
+        // staged copy of this page; failure leaves weight unknown.
+        val styles = runCatching {
+            val dir = workDir ?: return@runCatching emptyList()
+            val staged = File(dir, ".style-${System.nanoTime()}.pdf")
+            try {
+                withContext(thread) { document?.saveTo(staged, incremental = false) }
+                withContext(Dispatchers.IO) { PdfDirectTextEdit.pageCharStyles(staged, index) }
+            } finally {
+                staged.delete()
+            }
+        }.getOrDefault(emptyList())
+        if (styles.isEmpty()) return blocks
+        return blocks.map { block ->
+            val inside = styles.filter { c ->
+                block.rects.any { r ->
+                    val cx = c.x + c.width / 2f
+                    cx in (r.left - 1f)..(r.right + 1f) &&
+                        c.baselineTop in (r.top - c.fontPt * 0.4f)..(r.bottom + c.fontPt * 0.4f)
+                }
+            }
+            if (inside.isEmpty()) {
+                block
+            } else {
+                block.copy(
+                    bold = inside.count { it.bold } * 2 >= inside.size,
+                    italic = inside.count { it.italic } * 2 >= inside.size,
+                )
+            }
+        }
     }
 
     /** Highlight annotations on page [index], cached per revision. */

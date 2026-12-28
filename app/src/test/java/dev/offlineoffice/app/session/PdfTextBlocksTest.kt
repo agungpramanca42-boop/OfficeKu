@@ -111,3 +111,77 @@ class PdfTextBlocksTest {
         assertFalse(PdfTextBlocks.selectionMatches("Bengkalis Desember", "SRI HARTATI"))
     }
 }
+
+class PdfFontChoiceTest {
+    private val raporFonts = listOf(
+        "BAAAAA+LiberationMono-BoldItalic",
+        "CAAAAA+GilliusADF-Regular",
+        "DAAAAA+GilliusADF-Bold",
+    )
+
+    @Test
+    fun weightAndFamilyFromFontNames() {
+        assertTrue(PdfFontChoice.isBold("DAAAAA+GilliusADF-Bold"))
+        assertFalse(PdfFontChoice.isBold("CAAAAA+GilliusADF-Regular"))
+        assertTrue(PdfFontChoice.isItalic("BAAAAA+LiberationMono-BoldItalic"))
+        assertEquals("gilliusadf", PdfFontChoice.family("DAAAAA+GilliusADF-Bold"))
+        assertEquals("gilliusadf", PdfFontChoice.family("CAAAAA+GilliusADF-Regular"))
+    }
+
+    @Test
+    fun siblingRegularBeatsHelveticaBoldWhenSubsetCannotEncode() {
+        // Rapor teacher name: Bold subset cannot encode the new text,
+        // Regular sibling can. No Format change -> Regular sibling (index
+        // 1), matching the NIP line, not Helvetica-Bold.
+        val chosen = PdfFontChoice.choose(
+            names = raporFonts,
+            originalName = "DAAAAA+GilliusADF-Bold",
+            wantBold = true,
+            wantItalic = false,
+            forced = false,
+            encodable = listOf(false, true, false),
+        )
+        assertEquals(1, chosen)
+    }
+
+    @Test
+    fun originalFontKeptWhenItEncodesAndUnforced() {
+        val chosen = PdfFontChoice.choose(
+            raporFonts, "DAAAAA+GilliusADF-Bold",
+            wantBold = true, wantItalic = false, forced = false,
+            encodable = listOf(false, true, true),
+        )
+        assertEquals(2, chosen)
+    }
+
+    @Test
+    fun boldToggleOffPicksRegularOnPicksBold() {
+        // Toggle off (forced regular) from a bold block -> Regular sibling.
+        assertEquals(
+            1,
+            PdfFontChoice.choose(
+                raporFonts, "DAAAAA+GilliusADF-Bold",
+                wantBold = false, wantItalic = false, forced = true,
+                encodable = listOf(false, true, true),
+            ),
+        )
+        // Toggle on (forced bold) from a regular block -> Bold sibling.
+        assertEquals(
+            2,
+            PdfFontChoice.choose(
+                raporFonts, "CAAAAA+GilliusADF-Regular",
+                wantBold = true, wantItalic = false, forced = true,
+                encodable = listOf(false, true, true),
+            ),
+        )
+        // Nothing same-family encodes -> Helvetica (-1).
+        assertEquals(
+            -1,
+            PdfFontChoice.choose(
+                raporFonts, "DAAAAA+GilliusADF-Bold",
+                wantBold = false, wantItalic = false, forced = true,
+                encodable = listOf(true, false, false),
+            ),
+        )
+    }
+}

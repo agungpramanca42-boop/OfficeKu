@@ -124,7 +124,9 @@ class PdfViewerState(
         get() = selectedBlock?.let { block ->
             PdfTextBlocks.prepare(blockText) != PdfTextBlocks.prepare(block.text) ||
                 blockDx != 0f || blockDy != 0f || blockSizeFactor != 1f ||
-                blockBold != null || blockItalic != null || blockColor != null
+                // Format starts at the block's original weight (1.5.2), so
+                // only a real change from it counts as dirty.
+                blockBold != block.bold || blockItalic != block.italic || blockColor != null
         } ?: false
     var selectedMark by mutableStateOf<Long?>(null)
     var editing by mutableStateOf<FieldEdit?>(null)
@@ -573,6 +575,10 @@ class PdfViewerState(
         clearBlock()
         selectedBlock = hit
         blockText = hit.text
+        // Toggle starts at the original weight (1.5.2): first Tebal tap
+        // turns bold OFF for a bold block, ON for a regular one.
+        blockBold = hit.bold
+        blockItalic = hit.italic
     }
 
     /**
@@ -631,8 +637,10 @@ class PdfViewerState(
             dx = blockDx,
             dy = blockDy,
             sizeFactor = blockSizeFactor,
-            bold = blockBold,
-            italic = blockItalic,
+            // Only a change from the original weight is forced; unchanged
+            // keeps the original/sibling font choice in the engine.
+            bold = if (blockBold == block.bold) null else blockBold,
+            italic = if (blockItalic == block.italic) null else blockItalic,
             colorArgb = blockColor,
         )
         blockEditing = false

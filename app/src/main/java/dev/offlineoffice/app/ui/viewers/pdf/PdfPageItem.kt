@@ -239,18 +239,50 @@ fun PdfPageItem(state: PdfViewerState, index: Int) {
                         val dy = if (selected) state.blockDy else 0f
                         val r = block.rect
                         if (selected) {
-                            // Cover the original while previewing move/format changes.
+                            // Solid blue outline + drag handles, persistent
+                            // while selected/editing (1.5.2). In 1.5.1 the
+                            // dashed box vanished and a white cover hid the
+                            // text, so the selection was invisible. Cover
+                            // the original only while previewing a change.
+                            if (state.blockDirty || state.blockEditing) {
+                                drawRect(
+                                    Color.White,
+                                    Offset(r.left * scale, r.top * scale),
+                                    Size(r.width * scale, r.height * scale),
+                                )
+                            }
+                            val selLeft = (r.left + dx) * scale
+                            val selTop = (r.top + dy) * scale
+                            val selW = r.width * scale
+                            val selH = r.height * scale
                             drawRect(
-                                Color.White,
-                                Offset(r.left * scale, r.top * scale),
-                                Size(r.width * scale, r.height * scale),
+                                Color(0xFF1E88E5).copy(alpha = 0.12f),
+                                Offset(selLeft, selTop),
+                                Size(selW, selH),
                             )
                             drawRect(
-                                selectionColor,
-                                Offset((r.left + dx) * scale, (r.top + dy) * scale),
-                                Size(r.width * scale, r.height * scale),
-                                style = Stroke(2.dp.toPx()),
+                                Color(0xFF1E88E5),
+                                Offset(selLeft, selTop),
+                                Size(selW, selH),
+                                style = Stroke(2.5.dp.toPx()),
                             )
+                            val handleR = 5.dp.toPx()
+                            for ((hx, hy) in listOf(
+                                selLeft to selTop,
+                                selLeft + selW / 2f to selTop,
+                                selLeft + selW to selTop,
+                                selLeft to selTop + selH / 2f,
+                                selLeft + selW to selTop + selH / 2f,
+                                selLeft to selTop + selH,
+                                selLeft + selW / 2f to selTop + selH,
+                                selLeft + selW to selTop + selH,
+                            )) {
+                                drawCircle(Color.White, handleR, Offset(hx, hy))
+                                drawCircle(
+                                    Color(0xFF1E88E5), handleR, Offset(hx, hy),
+                                    style = Stroke(2.dp.toPx()),
+                                )
+                            }
                         } else {
                             drawRect(
                                 Color(0xFF1E88E5),
@@ -295,6 +327,50 @@ fun PdfPageItem(state: PdfViewerState, index: Int) {
         state.editing?.takeIf { it.field.page == index }?.let { FieldEditor(state, it, scale) }
         if (state.editMode) {
             state.selectedBlock?.takeIf { it.page == index }?.let { block ->
+                if (!state.blockEditing) {
+                    // Direct drag on the selected block (1.5.2): immediate
+                    // drag, no long-press, consuming before page scroll —
+                    // long-press-only dragging lost to LazyColumn scroll
+                    // on Oryn's phone and the block could not be moved.
+                    // Minimum touch size so small lines stay grabbable.
+                    val density = LocalDensity.current
+                    val minPx = with(density) { 36.dp.toPx() }
+                    val wPx = maxOf(block.rect.width * scale, minPx)
+                    val hPx = maxOf(block.rect.height * scale, minPx)
+                    Box(
+                        Modifier
+                            .offset {
+                                IntOffset(
+                                    // Fixed at the original rect: moving the
+                                    // hit box with the drag would eat the
+                                    // drag deltas. Outline/preview move.
+                                    (block.rect.left * scale -
+                                        (wPx - block.rect.width * scale) / 2f).roundToInt(),
+                                    (block.rect.top * scale -
+                                        (hPx - block.rect.height * scale) / 2f).roundToInt(),
+                                )
+                            }
+                            .pixelSize(wPx.roundToInt().coerceAtLeast(1), hPx.roundToInt().coerceAtLeast(1))
+                            .pointerInput(index, scale, block) {
+                                detectDragGestures(
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        state.dragBlock(
+                                            dragAmount.x / scale,
+                                            dragAmount.y / scale,
+                                            blocks,
+                                        )
+                                    },
+                                    onDragEnd = { state.endBlockDrag() },
+                                    onDragCancel = { state.endBlockDrag() },
+                                )
+                            }
+                            .semantics {
+                                contentDescription =
+                                    "Blok terpilih: seret untuk memindahkan"
+                            },
+                    )
+                }
                 if (state.blockEditing) BlockEditor(state, block, scale)
                 else if (state.blockDirty) BlockPreview(state, block, scale)
             }
