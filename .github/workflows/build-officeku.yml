@@ -101,7 +101,7 @@ jobs:
       - name: Build APK arm64 release
         run: |
           chmod +x gradlew
-          ./gradlew assembleArm64-v8aRelease
+          ./gradlew assembleRelease
 
       - name: Verifikasi APK, tolak debug, catat bukti
         run: |
